@@ -45,8 +45,8 @@ ansible-playbook site.yml --tags kvm
 ansible-playbook stage-network.yml
 
 # Cut over to the bridge (restarts systemd-networkd — risky; prompts for
-# console confirmation, then reconnects and re-checks). Do not run: see
-# "Do not run the cutover" below.
+# console confirmation, then reconnects and re-checks). Have the JetKVM
+# console open first: there is no automatic rollback.
 scripts/deploy.sh cutover
 
 # Lint
@@ -117,9 +117,16 @@ There is **no automatic rollback**, by design. A dead-man timer was tried and re
 
 There is exactly **one** cutover. `hypervisor-networking` stages the bridge config first, then imports networkd's `handoff.yml`, so the host goes from ifupdown straight to the final bridge topology without an intermediate state where systemd-networkd and dhcpcd both hold the NIC.
 
-The handoff stops and disables `networking.service`, stops `ifup@<iface>.service`, masks the `ifup@.service` template so udev cannot re-trigger it, and stops the dhcpcd process directly — dhcpcd has no systemd unit on Debian 13. The dhcpcd step asserts no process survives and fails the play if one does; it runs before systemd-networkd is restarted, so failing there leaves the NIC un-enslaved and the host reachable.
+The handoff runs **on the host as one job**: `handoff.yml` launches `/usr/local/sbin/networkd-handoff` (`roles/networkd/files/networkd-handoff.sh`) with `systemd-run --on-active=5`, so it is a transient service owned by systemd and finishes whatever happens to Ansible's SSH session. It used to be a sequence of Ansible tasks, and the first step that dropped the address (`ifdown` → `dhcpcd -k`) stranded every step after it. The job:
 
-**Do not run the cutover until "The handoff may drop the host's address before networkd starts" in `docs/future-work.md` is resolved.** Stopping `ifup@<iface>` runs `ifdown`, whose DHCP teardown is `dhcpcd -k`, which de-configures the interface regardless of `persistent`.
+1. installs `systemd-resolved` from the apt cache (`--no-download`; the staging run pre-downloads it) — the only step allowed to abort, and it aborts with the legacy stack untouched;
+2. stops `ifup@<iface>` and `networking.service` (ifupdown's own clean teardown), disables `networking`, masks `ifup@.service`, kills any surviving dhcpcd, flushes the NIC's IPv4 addresses;
+3. enables and restarts systemd-networkd;
+4. logs the result (`journalctl -u networkd-handoff`) and exits non-zero if the verify interface has no address, the default route is elsewhere, or dhcpcd is alive. Nothing reverts.
+
+`stage-reachability.yml` then reconnects and asserts the result: default route via `br0.<vlan>`, NIC enslaved to the bridge with no address of its own, no dhcpcd, `/etc/resolv.conf` managed by systemd-resolved, and name resolution working.
+
+**DNS**: systemd-networkd does not write `resolv.conf`; it hands DHCP-learned DNS to systemd-resolved, which the cutover installs (`networkd_install_resolved`, default `true`). resolved configures nothing of its own, so "DNS comes from DHCP" still holds.
 
 ### Cleanup Behavior
 

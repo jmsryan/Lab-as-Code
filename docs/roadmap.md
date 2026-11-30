@@ -18,9 +18,10 @@ values and not dates.
 Pre-release v0.2.0 (August 13, 2026). The MVP hypervisor path (bootstrap →
 base convergence → DNS registration) is confirmed on real hardware, most
 recently by a full rebuild from a wiped disk on 2026-09-29. The
-networking cutover to the VLAN-aware bridge has been performed manually and
-survives a reboot, but has not yet met the project's validation bar of a full
-idempotent run.
+networking cutover to the VLAN-aware bridge met the project's validation bar
+on 2026-11-29: run as the gated ADR-0001 stage on a fresh install, it kept the
+host's address, survived a reboot, and every stage then reran with zero
+changes.
 
 Everything from Stage 1 onward in this document is unbuilt.
 
@@ -128,8 +129,8 @@ Work, in order:
    `ClientIdentifier=mac`, since networkd's default DUID is derived from
    `/etc/machine-id` and would present a new identity after every rebuild.
    Verified on the hypervisor: the NIC, the bridge, and the VLAN subinterface
-   now share one address. Not yet proven across an actual cutover — see
-   [future-work.md](future-work.md), which remains the canonical description.
+   now share one address, and the lease held across the 2026-11-29 cutover —
+   see [future-work.md](future-work.md), which remains the canonical description.
 3. **Remove `meta: end_play` from the cutover** once the connection survives it,
    and let the role verify in-run instead of deferring to a reconnect.
 4. **Flip `hypervisor_networking_apply` to `true`** by default. This is the last
@@ -368,8 +369,8 @@ host, tiers.
 | Self-hosted runner vs. Tailscale | Stage 5 | determines whether Seam B exists |
 | Guest platform scope | Stage 4 | reconciles README against `hypervisor-design.md` §2 |
 | Dev environment tiers (ADR-0002) | Before Stage 3 | see "Planned Decision" above |
-| Cutover handoff ordering | Next cutover | suspected address drop via `ifdown`; see future-work.md |
-| DNS after the cutover | Next cutover | no resolver consumes DHCP DNS once networkd owns the NIC; see future-work.md |
+| Cutover handoff ordering | Next cutover | **decided and validated 2026-11-29**: handoff runs on-host via `systemd-run`; see future-work.md |
+| DNS after the cutover | Next cutover | **decided and validated 2026-11-29**: systemd-resolved, installed by the cutover; see future-work.md |
 
 ---
 

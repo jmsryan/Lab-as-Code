@@ -231,31 +231,15 @@
   #
   # This is the point of no return without console access. Have out-of-band
   # console open before running with hypervisor_networking_apply=true.
+  #
+  # The handoff runs on the host as one detached job that also starts
+  # systemd-networkd (networkd/files/networkd-handoff.sh), so nothing after
+  # this point depends on the SSH connection surviving.
   ansible.builtin.import_role:
     name: networkd
     tasks_from: handoff.yml
-  when:
-    - hypervisor_networking_apply | bool
-    - hypervisor_networking_apply_needed | bool
-  tags:
-    - risky
-
-- name: Start systemd-networkd on the new configuration
-  # Inline rather than notified. A handler only runs when the notifying task
-  # reported `changed`, which is the same trap the apply gate had: after a
-  # staging run the templates are already correct, so nothing notifies and the
-  # restart silently never happens. The cutover must not depend on whether a
-  # file was rewritten in this particular run.
-  #
-  # async/poll:0 because this severs the connection Ansible is running over —
-  # the host is moving its address to the VLAN subinterface, so there is no
-  # reply to wait for.
-  ansible.builtin.systemd:
-    name: systemd-networkd
-    enabled: true
-    state: restarted
-  async: 45
-  poll: 0
+  vars:
+    networkd_verify_iface: "{{ net_bridge_name }}.{{ net_server_vlan }}"
   when:
     - hypervisor_networking_apply | bool
     - hypervisor_networking_apply_needed | bool
@@ -267,10 +251,9 @@
     msg: >-
       Networking is being cut over on {{ inventory_hostname }}. The bridge MAC
       is pinned to {{ net_phys_iface }} and the DHCP client identifies by MAC,
-      so the host is expected to keep the lease it already has — but that has
-      not yet been proven across a real cutover, so be ready for the address to
-      move once. Inventory targets the permanent FQDN either way, so no
-      inventory edit is needed; allow a few seconds for DNS. If the host does
+      so the host keeps the lease it already has (proven on the 2026-11-29
+      cutover). Inventory targets the permanent FQDN either way, so no
+      inventory edit is needed. If the host does
       not come back, recover from the console — there is no automatic rollback.
   when:
     - hypervisor_networking_apply | bool

@@ -24,6 +24,13 @@
 # of this role fought the bridge config it was supposed to precede.
 networkd_stage_primary: true
 
+# Install systemd-resolved as part of the cutover. systemd-networkd does not
+# write /etc/resolv.conf; it passes DHCP-learned DNS servers to
+# systemd-resolved. Without it, DNS stays frozen at whatever dhcpcd last wrote.
+# resolved configures nothing of its own, so the "DNS comes from DHCP" rule
+# still holds.
+networkd_install_resolved: true
+
 # Gate on the connection-breaking step.
 #
 # Staging is always safe: nothing is stopped, started, masked, or restarted

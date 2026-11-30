@@ -17,6 +17,32 @@
         delay: 5
         timeout: 300
 
+    - name: Wait for a running networkd handoff to finish
+      # stage-cutover.yml launches the handoff detached
+      # (networkd/tasks/handoff.yml) and ends its play at once, so this stage
+      # can start while the job is still running — and every check below
+      # would then read the pre-cutover state. The job can also break this
+      # connection mid-wait, so an unreachable result is tolerated here and
+      # the wait is repeated over a fresh connection.
+      ansible.builtin.shell: >-
+        timeout 300 sh -c 'while systemctl is-active -q networkd-handoff.timer
+        || systemctl is-active -q networkd-handoff.service; do sleep 2; done'
+      changed_when: false
+      ignore_unreachable: true
+
+    - name: Drop the connection the handoff may have broken
+      ansible.builtin.meta: reset_connection
+
+    - name: Wait for the host to accept a new connection after the handoff
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Confirm no networkd handoff is still running
+      ansible.builtin.shell: >-
+        timeout 300 sh -c 'while systemctl is-active -q networkd-handoff.timer
+        || systemctl is-active -q networkd-handoff.service; do sleep 2; done'
+      changed_when: false
+
     - name: Gather network facts
       ansible.builtin.setup:
         gather_subset:
@@ -30,3 +56,63 @@
           {{ inventory_hostname }} is reachable at
           {{ ansible_facts.default_ipv4.address | default('unknown') }} via
           {{ ansible_facts.default_ipv4.interface | default('unknown') }}.
+
+    - name: Check whether systemd-networkd owns the host
+      ansible.builtin.systemd:
+        name: systemd-networkd
+      register: reach_networkd
+      changed_when: false
+
+    - name: Verify the cutover result
+      # Only once networkd is active: before the cutover the legacy stack is
+      # correct and none of this applies.
+      when: reach_networkd.status.ActiveState == 'active'
+      block:
+        - name: Read the post-cutover network state
+          ansible.builtin.shell: |
+            set -uo pipefail
+            echo "master=$(basename "$(readlink /sys/class/net/{{ net_phys_iface }}/master 2>/dev/null)" 2>/dev/null)"
+            echo "dhcpcd=$(pgrep -c -x dhcpcd || true)"
+            echo "defaults=$(ip -4 route show default | wc -l)"
+            echo "phys_addrs=$(ip -4 -o addr show dev {{ net_phys_iface }} | wc -l)"
+            echo "resolv=$(readlink /etc/resolv.conf || echo regular-file)"
+            echo "dns=$(getent hosts deb.debian.org >/dev/null && echo ok || echo fail)"
+          args:
+            executable: /bin/bash
+          register: reach_state
+          changed_when: false
+
+        - name: Read the handoff job's own verdict
+          # The unit is collected when it exits, so its result survives only in
+          # the journal. Empty on a host that never ran the script.
+          ansible.builtin.shell: >-
+            set -o pipefail;
+            journalctl -u networkd-handoff -o cat --no-pager
+            | grep -E '^networkd-handoff: (OK|FAILED)' | tail -n 1 || true
+          args:
+            executable: /bin/bash
+          register: reach_handoff_verdict
+          changed_when: false
+
+        - name: Parse the post-cutover network state
+          ansible.builtin.set_fact:
+            reach: "{{ dict(reach_state.stdout_lines | map('split', '=')) }}"
+
+        - name: Assert the host is on the bridge with one DHCP client and working DNS
+          ansible.builtin.assert:
+            that:
+              - ansible_facts.default_ipv4.interface == net_bridge_name ~ '.' ~ net_server_vlan
+              - reach.master == net_bridge_name
+              - reach.dhcpcd == '0'
+              - reach.defaults == '1'
+              - reach_handoff_verdict.stdout is not search('FAILED')
+              - reach.phys_addrs == '0'
+              - "'systemd/resolve' in reach.resolv"
+              - reach.dns == 'ok'
+            fail_msg: >-
+              Post-cutover state is wrong: default route via
+              {{ ansible_facts.default_ipv4.interface | default('?') }}, {{ reach }}.
+              See `journalctl -u networkd-handoff` on the host.
+            success_msg: >-
+              On {{ net_bridge_name }}.{{ net_server_vlan }}, {{ net_phys_iface }}
+              enslaved, no dhcpcd, DNS via systemd-resolved.

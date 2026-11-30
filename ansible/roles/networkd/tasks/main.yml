@@ -93,6 +93,32 @@
     group: root
     mode: "0755"
 
+- name: Stage the on-host handoff script
+  # Staged on every run so the cutover never depends on a file copied in the
+  # middle of it. Inert until handoff.yml launches it.
+  ansible.builtin.copy:
+    src: networkd-handoff.sh
+    dest: /usr/local/sbin/networkd-handoff
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Pre-download systemd-resolved for the cutover  # noqa: command-instead-of-module (apt module has no download-only mode)
+  # systemd-networkd hands DHCP-learned DNS to systemd-resolved and never
+  # writes resolv.conf itself, so without resolved the host's DNS freezes at
+  # whatever dhcpcd last wrote. The handoff installs it with --no-download,
+  # because by then the network is going away; this fills the cache while the
+  # network is still up. ansible.builtin.apt in ansible-core 2.20 has no
+  # download-only option, hence the command; `creates` keeps it idempotent.
+  # Per the Debian package description, installing it "automatically
+  # overwrites /etc/resolv.conf": https://packages.debian.org/trixie/systemd-resolved
+  ansible.builtin.command:
+    cmd: apt-get install --download-only -y systemd-resolved
+    creates: /var/cache/apt/archives/systemd-resolved_*.deb
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: networkd_install_resolved | bool
+
 - name: Stage DHCP unit for the primary interface
   # Skipped when a caller supplies its own config (networkd_stage_primary:
   # false), so this role never writes a unit that competes with it.
@@ -110,13 +136,17 @@
     - risky
   block:
     - name: Take ownership from the legacy network stack
+      # Launches the on-host handoff, which also starts systemd-networkd.
       ansible.builtin.import_tasks: handoff.yml
 
-    - name: Enable and start systemd-networkd
-      ansible.builtin.systemd:
-        name: systemd-networkd
-        enabled: true
-        state: restarted
+    - name: Drop the connection the handoff is about to break
+      ansible.builtin.meta: reset_connection
+
+    - name: Wait for the host to come back after the handoff
+      # delay covers the job's 5-second start delay plus the DHCP exchange.
+      ansible.builtin.wait_for_connection:
+        delay: 20
+        timeout: 300
 
     - name: Wait for the primary interface to acquire an IPv4 address
       # Polls instead of sleeping a fixed interval, so a fast host is not

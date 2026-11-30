@@ -9,16 +9,21 @@
 # path from two connection-breaking cutovers to one.
 #
 # PRECONDITION: the caller must have already staged the final
-# .network/.netdev files. This file only tears the legacy stack down. The
-# caller starts systemd-networkd and verifies, because the two callers do that
-# differently: standalone verifies in-run, the hypervisor ends the play and
-# verifies on the reconnect run.
+# .network/.netdev files, and this role's main.yml must have staged
+# /usr/local/sbin/networkd-handoff (and the systemd-resolved package cache).
+#
+# The handoff itself runs ON THE HOST as one transient systemd service
+# (files/networkd-handoff.sh), launched here and not waited on. Doing it as a
+# sequence of Ansible tasks meant the first step that dropped the address
+# stranded every later step — the play lost its connection with neither stack
+# holding the NIC. Per systemd-run(1), a transient service runs "in a clean and
+# detached execution environment, with the service manager as its parent
+# process", so it completes regardless of this SSH session:
+# https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
+# The caller reconnects afterwards and verifies.
 #
 # This is irreversible without console access. There is no automatic rollback —
 # see the note at the top of hypervisor-networking/tasks/main.yml.
-#
-# Self-contained by design: it detects what it needs rather than relying on
-# facts the caller happened to set.
 
 - name: Resolve the primary interface for the handoff
   # Normally set by this role's main.yml. Defaulted here so the file also works
@@ -42,9 +47,6 @@
   failed_when: false
 
 - name: Check whether a dhcpcd process holds an interface
-  # dhcpcd has no systemd unit on Debian 13 — ifup exec's the binary and it
-  # re-parents to PID 1. `systemctl stop dhcpcd` is therefore a no-op here and
-  # the process has to be signalled directly.
   ansible.builtin.command: pgrep -x dhcpcd
   register: networkd_ho_dhcpcd
   changed_when: false
@@ -59,65 +61,25 @@
       networking={{ networkd_ho_ifupdown.status.ActiveState | default('absent') }}
       NetworkManager={{ networkd_ho_nm.status.ActiveState | default('absent') }}
       dhcpcd={{ 'running' if networkd_ho_dhcpcd.rc == 0 else 'stopped' }}
+      primary={{ networkd_primary_iface }}
+      verify={{ networkd_verify_iface | default(networkd_primary_iface) }}
 
-- name: Stop and disable NetworkManager
-  ansible.builtin.systemd:
-    name: NetworkManager
-    state: stopped
-    enabled: false
-  failed_when: false
-  when: (networkd_ho_nm.status.ActiveState | default('')) == 'active'
-
-- name: Stop ifup instance for the primary interface
-  # allow-hotplug interfaces are brought up by a udev-triggered
-  # ifup@<iface>.service, not by networking.service. Disabling networking.service
-  # alone leaves this path intact, which is how two managers end up on one NIC.
-  ansible.builtin.systemd:
-    name: "ifup@{{ networkd_primary_iface }}.service"
-    state: stopped
-  failed_when: false
-
-- name: Mask the ifup template unit
-  # Masking the template masks every instance, so udev cannot re-trigger ifup
-  # on any interface while systemd-networkd owns the host. A console recovery
-  # has to `systemctl unmask ifup@.service` to hand the NIC back.
-  ansible.builtin.systemd:
-    name: "ifup@.service"
-    masked: true
-  failed_when: false
-
-- name: Stop and disable ifupdown networking service
-  ansible.builtin.systemd:
-    name: networking
-    state: stopped
-    enabled: false
-  failed_when: false
-  when: networkd_ho_ifupdown.status.ActiveState is defined
-
-- name: Stop any running dhcpcd process
-  # Every command runs unconditionally rather than `dhcpcd -x || pkill -x
-  # dhcpcd`. ifupdown starts dhcpcd per-interface, so a bare `dhcpcd -x` can
-  # target the master pidfile, exit 0 having killed nothing, and short-circuit
-  # the `||` — leaving the daemon running straight through the handoff. That
-  # is how a host ends up with dhcpcd on the enslaved NIC and systemd-networkd
-  # on the bridge, both holding leases, unreachable on either.
-  #
-  # `dhcpcd -x` asks the daemon to exit; it does not release the lease (that
-  # is `-k`). pkill is the backstop. The pgrep is the authority — this task
-  # must fail loudly rather than let the cutover continue with a second DHCP
-  # client alive.
-  #
-  # The host keeps its address through this only because Debian's
-  # /etc/dhcpcd.conf sets `persistent`; without it dhcpcd de-configures the
-  # interface on exit (dhcpcd(8)). The ifup stop above may already have run
-  # `dhcpcd -k` via ifdown — see docs/future-work.md before the next cutover.
-  ansible.builtin.shell: |
-    dhcpcd -x "{{ networkd_primary_iface }}" 2>/dev/null
-    dhcpcd -x 2>/dev/null
-    pkill -x dhcpcd 2>/dev/null
-    sleep 1
-    ! pgrep -x dhcpcd >/dev/null
-  args:
-    executable: /bin/bash
-  changed_when: networkd_ho_dhcpcd.rc == 0
-  when: networkd_ho_dhcpcd.rc == 0
+- name: Launch the handoff as a detached transient service on the host
+  # Returns as soon as the unit is queued. --on-active delays the start by a
+  # few seconds so this task's result gets back over SSH before the address
+  # goes away; otherwise the launch itself could be reported unreachable.
+  # --collect drops the unit once it finishes, even on failure, so a rerun is
+  # not refused with "unit exists"; its log stays in the journal under the
+  # unit name.
+  ansible.builtin.command:
+    argv:
+      - systemd-run
+      - --unit=networkd-handoff
+      - --on-active=5
+      - --collect
+      - --quiet
+      - /usr/local/sbin/networkd-handoff
+      - "{{ networkd_primary_iface }}"
+      - "{{ networkd_verify_iface | default(networkd_primary_iface) }}"
+      - "{{ 'yes' if networkd_install_resolved | bool else 'no' }}"
+  changed_when: true

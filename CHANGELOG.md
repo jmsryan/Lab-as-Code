@@ -1,5 +1,14 @@
 ## Unreleased
 
+- Cutover fix: the networkd handoff now runs on the host as one transient
+  service (`systemd-run`, `roles/networkd/files/networkd-handoff.sh`) instead
+  of a sequence of Ansible tasks over the SSH connection it breaks, which
+  removes the `ifdown` → `dhcpcd -k` blocker. The cutover installs
+  systemd-resolved from a pre-downloaded package so DNS follows DHCP after
+  networkd takes over. `stage-reachability.yml` now asserts the post-cutover
+  state. Still no automatic rollback. Validated on the hypervisor 2026-11-29:
+  the host kept its address on `br0.<vlan>`, and the bridge survived a reboot.
+
 - Implements ADR-0001 (staged deployment). The run is split into
   `ansible/stage-base.yml`, `stage-network.yml`, `stage-virtualization.yml`,
   `stage-cutover.yml`, and `stage-reachability.yml`; `site.yml` now only

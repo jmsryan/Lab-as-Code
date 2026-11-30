@@ -38,7 +38,7 @@ most of the original justification for the dead-man switch that was deleted.
 
 **Status.** Implemented in `roles/hypervisor-networking`
 (`templates/bridge.netdev.j2`, `templates/vlan.network.j2`, and the MAC
-resolution tasks in `tasks/main.yml`). **Not yet validated across a cutover.**
+resolution tasks in `tasks/main.yml`). **Validated across the 2026-11-29 cutover.**
 Netdev properties are fixed when the device is created, so `networkctl reload`
 will not change the MAC of an existing bridge — on a host already running the
 bridge, the pin applies at the next boot. On a fresh install no bridge exists
@@ -59,64 +59,67 @@ second case: bridge staged, not cut over.
   `/etc/machine-id`, so a matching MAC on its own would still present a new
   identifier after a rebuild — precisely the Stage 0 case this is meant to fix.
 
-**Still to prove.** Whether the DHCP server returns the prior lease. The first
-boot after this lands changes the host's DHCP identity, so the address should be
-expected to move once and then hold. Have console access available for it.
+**Validated 2026-11-29.** On a fresh install the cutover moved the host from
+dhcpcd on the NIC to networkd on `br0.<vlan>` and the DHCP server returned the
+same lease; it held across a reboot.
 
 ---
 
 ## The handoff may drop the host's address before networkd starts
 
-**Blocks the next cutover.** Found by reading the code against the host on
-2026-09-30; not yet reproduced.
+**Fixed and validated 2026-11-29.**
 
-**Problem.** `networkd/tasks/handoff.yml` stops `ifup@<iface>.service` before
-it stops dhcpcd. That unit's `ExecStop` is `ifdown <iface>`, and ifupdown's
-teardown for a DHCP interface on Debian 13 is `dhcpcd -k <iface>`. Per
-dhcpcd(8), `-k` releases the lease and de-configures the interface
-*regardless of* `persistent`. If that holds, the host loses its IPv4 address
-mid-handoff — before the dhcpcd step's "host keeps its current address"
-safety argument applies, and before `systemd-networkd` is restarted. The play
-would then lose its connection with neither stack holding the NIC.
+**Problem (as found 2026-09-30).** `networkd/tasks/handoff.yml` ran the handoff
+as a sequence of Ansible tasks over SSH. Stopping `ifup@<iface>.service` runs
+`ifdown`, whose DHCP teardown on Debian 13 is `dhcpcd -k`; per dhcpcd(8) `-k`
+releases the lease and de-configures the interface regardless of
+`persistent`. The address could vanish mid-play, and every later task —
+killing dhcpcd, starting systemd-networkd — would then never run, leaving
+neither stack holding the NIC.
 
-A second, smaller dependency sits behind the first: the dhcpcd step's own
-safety (`dhcpcd -x`, then `pkill`) relies on `persistent` in
-`/etc/dhcpcd.conf`, because dhcpcd de-configures on exit without it. Debian's
-packaged file sets it; no role enforces it.
+**Fix.** The ordering was never the real problem; running a
+connection-breaking sequence over the connection it breaks was. The handoff is
+now one on-host script (`roles/networkd/files/networkd-handoff.sh`) launched by
+`systemd-run` as a transient service, which runs "in a clean and detached
+execution environment, with the service manager as its parent process"
+([systemd-run(1)](https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html)).
+It finishes regardless of Ansible's session, so `ifdown`'s `dhcpcd -k` is just
+the clean way down rather than a hazard. Ansible reconnects afterwards
+(`stage-reachability.yml`) and asserts the result. This is the pattern the
+Linux System Roles network role points to for changes that break Ansible's own
+connection — async/fire-and-forget plus a reconnect — and, like that role,
+this one has no rollback
+([README](https://github.com/linux-system-roles/network)).
 
-**Unexplained.** The 2026-08-15 cutover succeeded with this same ordering. Why
-is not known, and should be understood before the ordering is changed.
+**Unexplained, and now moot.** Why the 2026-08-15 cutover survived the old
+ordering.
 
-**Approach (to evaluate).** Stop dhcpcd with `-x` while `persistent` holds —
-asserting `persistent` first — and keep `ifdown` from running at all, for
-example by masking `ifup@.service` and stopping the instance without its
-`ExecStop`, rather than letting `systemctl stop` run it. Prove it in a VM
-before the hypervisor (see ADR-0002 in [roadmap.md](roadmap.md)).
-
-**Evidence.** On the host: `systemctl cat ifup@.service` shows
-`ExecStop=/usr/sbin/ifdown %I`; the `ifup` binary carries `dhcpcd -k %iface%`
-as its DHCP teardown. dhcpcd(8): "dhcpcd de-configures the interface when it
-exits unless this option [`-p, --persistent`] is enabled"; `-k` "release[s]
-its lease and de-configure[s] the interface regardless of the -p,
---persistent option."
+**Validated 2026-11-29.** One cutover on the hypervisor, console open: the job
+logged `OK`, `stage-reachability.yml` passed, and the state survived a reboot.
+The ifupdown teardown (`ifdown` → `dhcpcd -k` releasing the lease) took about
+50 seconds of the job's run; the reachability waits allow 300.
 
 ---
 
 ## DNS after the cutover
 
-**Decide before the next cutover.**
+**Decided 2026-11-29: install systemd-resolved at the cutover.**
 
-`systemd-resolved` is not installed, and `/etc/resolv.conf` is written by
-dhcpcd. systemd-networkd does not write `resolv.conf` itself — it hands
-DHCP-learned DNS servers to systemd-resolved — so after the cutover nothing
-keeps `resolv.conf` in step with DHCP. The file dhcpcd left behind is all the
-host has.
+systemd-networkd does not write `resolv.conf`; it hands DHCP-learned DNS
+servers to systemd-resolved. Without resolved, DNS would freeze at whatever
+dhcpcd last wrote. resolved only consumes what DHCP offers, so the design rule
+"DNS provided externally via DHCP; no local resolver configuration" still
+holds. Installing Debian's package "automatically overwrites /etc/resolv.conf
+and switches it to be managed by systemd-resolved"
+([package description](https://packages.debian.org/trixie/systemd-resolved)).
 
-The design rule is "DNS provided externally via DHCP; no local resolver
-configuration." Installing `systemd-resolved` arguably satisfies it — it
-configures nothing, only consumes what DHCP offers — but it is a new package
-on a minimal-surface host and should be a deliberate choice. Runbook Phase 4
-currently assumes it.
+It cannot be installed before the cutover — the stub would have no upstream
+servers while dhcpcd still owns the NIC — and the network is gone during it.
+So the staging run pre-downloads it (`apt-get install --download-only`) and the
+handoff installs it from the cache with `--no-download`, as its first step,
+before anything else is touched. Controlled by `networkd_install_resolved`.
+
+**Validated 2026-11-29.** `/etc/resolv.conf` is resolved's stub after the cutover and name resolution works.
 
 ---
 

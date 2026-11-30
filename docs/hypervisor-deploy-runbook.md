@@ -11,14 +11,17 @@ It exists to make a full rebuild repeatable and safe: each phase has a
 checkpoint that must pass before the next begins. The MVP path (Phases 0-2.5)
 is self-contained and includes its own DHCP-DNS registration proof (Phase
 2.5) — it does not depend on the bridge/VLAN networking migration. Phases 3
-and 4 cover that migration; they are implemented but **not yet validated on
-real hardware**, and are optional/deferred until bridge work resumes.
+and 4 cover that migration; they are optional for MVP and were **validated on
+real hardware on 2026-11-29** (see the status note below).
 
 **Status (2026-11-29):** rebuilt again from a wiped disk, this time driven
 through the JetKVM console and converged with `scripts/deploy.sh` (ADR-0001
 stages). Every stage converged on its first run and reported zero changes on
 its rerun, both via the lease-IP override and, after the Phase 2.5 reboot,
 via the permanent FQDN. Root over SSH was refused; root at the console worked.
+The same day `scripts/deploy.sh cutover` moved the host onto `br0.<vlan>` with
+the same lease; after a reboot `stage-reachability.yml` passed and stages 1-3
+reran with zero changes, which validates Phases 3-4.
 
 **Earlier status:** Phases 0-2.5 (the full MVP path) meet the project's validation
 bar. On 2026-09-29 the host was reinstalled from a wiped disk and taken through
@@ -27,7 +30,7 @@ no failures, the second made zero changes, and after the Phase 2.5 reboot a
 run against the permanent FQDN, with no override, also made zero changes.
 Root login was refused over SSH and accepted at the console, confirming the
 break-glass path.
-Phases 3-4 (bridge/VLAN) remain implemented-but-unvalidated, as above; that run
+Phases 3-4 (bridge/VLAN) were then implemented-but-unvalidated; that run
 staged the bridge config but did not cut over.
 
 This runbook drives the existing guides rather than restating them:
@@ -50,7 +53,7 @@ This runbook drives the existing guides rather than restating them:
 - `networkd` and `hypervisor-networking` stage the bridge config on every run
   (Phase 2). The cutover itself (Phases 3-4) is optional and deferred: it is
   its own gated stage, `stage-cutover.yml` (ADR-0001), not part of `site.yml`,
-  not required for MVP, and not yet validated on this install.
+  not required for MVP. Validated on this install 2026-11-29.
 - Does **not** cover VM creation (Terraform, a later release).
 - Assumes the architectural intent in `docs/hypervisor-design.md` and
   `docs/automation-boundaries.md`.
@@ -391,9 +394,9 @@ cutover is too late.
 
 ### 2. Apply (risky — restarts networkd)
 
-> **Blocked until resolved:** the handoff may drop the host's address before
-> systemd-networkd starts. See "The handoff may drop the host's address before
-> networkd starts" in `docs/future-work.md`.
+The handoff runs on the host as one transient service (`networkd-handoff`),
+so losing the SSH session mid-cutover cannot leave it half-done. Watch it from
+the console with `journalctl -fu networkd-handoff`.
 
 ```bash
 scripts/deploy.sh cutover     # from the repo root
@@ -410,8 +413,7 @@ without the confirmation variable fails before touching the host.
 
 The host is now DHCP on `br0.<vlan>`. The bridge MAC is pinned to the physical
 NIC and the DHCP client identifies by MAC, so it is expected to keep the lease it
-already had — but that has not yet been exercised on a real cutover, so be ready
-for the address to move once. Either way inventory already targets the
+already had; the 2026-11-29 cutover kept it. Either way inventory already targets the
 `system_hostname` FQDN (set in Phase 2), so **no inventory edit is needed** —
 dnsmasq re-points the A record if the lease moves. Allow a few seconds for DNS
 before reconnecting.
@@ -485,6 +487,8 @@ systemctl mask ifup@.service
 
 ```bash
 systemctl disable --now systemd-networkd
+systemctl disable --now systemd-resolved
+rm -f /etc/resolv.conf               # a symlink into resolved; dhcpcd rewrites it
 systemctl unmask ifup@.service
 systemctl enable networking
 rm -f /etc/systemd/network/*.network /etc/systemd/network/*.netdev
