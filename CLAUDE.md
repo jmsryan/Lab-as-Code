@@ -23,22 +23,31 @@ All commands run from the `ansible/` directory:
 ansible-galaxy collection install -r requirements.yml
 
 # Dry-run check mode against hypervisor
-ansible-playbook site.yml --check
+ansible-playbook site.yml --check --diff
 
-# Full playbook run
+# Full run (stages 1-3; no cutover)
 ansible-playbook site.yml
 
+# Staged run with the zero-change gate after each stage (ADR-0001). From the
+# repo root; extra args pass through to every stage.
+scripts/deploy.sh
+
+# A single stage
+ansible-playbook stage-base.yml
+
 # Run only the kvm role. Ansible does NOT auto-tag roles by name, and only
-# kvm (and the two networking roles) carry tags in site.yml — identity,
-# baseline, and security are untagged and cannot be selected individually.
+# kvm (and the two networking roles) carry tags — identity, baseline, and
+# security are untagged; select them with stage-base.yml instead.
 # A --tags value matching nothing exits 0 with an empty PLAY RECAP.
 ansible-playbook site.yml --tags kvm
 
 # Stage networking config only (safe, no restart)
-ansible-playbook site.yml --tags networking -e hypervisor_networking_apply=false
+ansible-playbook stage-network.yml
 
-# Apply networking (restarts systemd-networkd — risky)
-ansible-playbook site.yml --tags networking -e hypervisor_networking_apply=true
+# Cut over to the bridge (restarts systemd-networkd — risky; prompts for
+# console confirmation, then reconnects and re-checks). Do not run: see
+# "Do not run the cutover" below.
+scripts/deploy.sh cutover
 
 # Lint
 ansible-lint
@@ -65,7 +74,19 @@ See `docs/ansible-inventory.md` for full variable notes and `docs/ansible-invent
 
 ## Role Architecture
 
-The `ansible/site.yml` playbook applies these roles in order to the `hypervisor` host group:
+Per ADR-0001 (`docs/adr/0001-staged-deployment.md`), the run is split into stage playbooks in `ansible/`, and `site.yml` only imports stages 1-3:
+
+| Stage | Playbook | In `site.yml` |
+|---|---|---|
+| 1 Base | `stage-base.yml` — identity, baseline, security | yes |
+| 2 Network | `stage-network.yml` — hypervisor-networking, stage only; asserts apply is off | yes |
+| 3 Virtualization | `stage-virtualization.yml` — kvm | yes |
+| 4 Cutover | `stage-cutover.yml` — apply on; refuses without `-e hypervisor_cutover_confirmed=true` | **no** |
+| 5 Reachability | `stage-reachability.yml` — reset connection, `wait_for_connection`; read-only | no |
+
+`scripts/deploy.sh` runs the stages in order and, after each, `scripts/assert-no-changes.py`, which reruns the stage and fails if anything changed. It is a thin sequencer that a CI pipeline will replace; keep gates in playbooks or the checker, not in shell.
+
+The roles, in order:
 
 1. **identity** — permanent hostname and system identity (replaces cloud-init bootstrap identity)
 2. **baseline** — base packages and OS configuration
@@ -75,7 +96,7 @@ The `ansible/site.yml` playbook applies these roles in order to the `hypervisor`
    §8-9 but are **not implemented**; see `docs/README.md` for current state.
 4. **hypervisor-networking** — configures a VLAN-aware Linux bridge (`br0`) with the physical NIC enslaved; stages configs under `/etc/systemd/network/`; apply is gated behind `hypervisor_networking_apply: false` by default
 
-**networkd** is not listed in `site.yml`. It is a dependency of `hypervisor-networking` (`roles/hypervisor-networking/meta/main.yml`), which passes it `networkd_stage_primary: false` and `networkd_apply: false`. Listing it separately would invoke it a second time with different parameters — Ansible only deduplicates a role when its parameters match — and that run would stage a `10-<iface>.network` competing with the bridge config. Dependencies inherit the parent's tags, so it carries `networking` exactly as its parent does.
+**networkd** is not listed in any stage playbook. It is a dependency of `hypervisor-networking` (`roles/hypervisor-networking/meta/main.yml`), which passes it `networkd_stage_primary: false` and `networkd_apply: false`. Listing it separately would invoke it a second time with different parameters — Ansible only deduplicates a role when its parameters match — and that run would stage a `10-<iface>.network` competing with the bridge config. Dependencies inherit the parent's tags, so it carries `networking` exactly as its parent does.
 
 The **networkd** role migrates a host from its legacy network stack (ifupdown + dhcpcd, NetworkManager) to systemd-networkd. It is config-agnostic and reusable on any server:
 - **standalone** (default): stages a DHCP `.network` for the default-route NIC and performs the cutover itself
@@ -83,14 +104,14 @@ The **networkd** role migrates a host from its legacy network stack (ifupdown + 
 
 ### Networking Two-Phase Design
 
-The networking roles run on a default `site.yml` run. They carry a `networking` tag so they can be selected on their own, but they are no longer gated behind `never` — networking is in scope, and the goal is one run that brings the host up end to end.
+The networking roles run on a default `site.yml` run (stage 2). They carry a `networking` tag so they can be selected on their own.
 
-This means a plain `site.yml` stages the bridge config and runs the networkd-config cleanup. It does **not** cut over: that is gated on `hypervisor_networking_apply` (default `false`).
+This means a plain `site.yml` stages the bridge config and runs the networkd-config cleanup. It does **not** cut over: that is `stage-cutover.yml`, which sets `hypervisor_networking_apply: true` for itself. `stage-network.yml` fails if that variable is passed as an extra var.
 
 Both roles gate the connection-breaking step behind a variable, not a tag. Tags alone are not a safety mechanism: role-level tags are additive, so a task tagged `risky` inside a role tagged `networking` is still selected by `--tags networking`.
 
-- **Stage** (`--tags networking`): writes `.network`/`.netdev` files. Nothing is stopped, started, masked, or restarted.
-- **Apply** (`--tags networking` + `-e hypervisor_networking_apply=true`): hands ownership over from the legacy stack, restarts systemd-networkd, and ends the play because the IP changes.
+- **Stage** (`stage-network.yml`): writes `.network`/`.netdev` files. Nothing is stopped, started, masked, or restarted.
+- **Apply** (`stage-cutover.yml`): hands ownership over from the legacy stack, restarts systemd-networkd, and ends the play because the IP changes. The play ending is the stage boundary; `stage-reachability.yml` reconnects.
 
 There is **no automatic rollback**, by design. A dead-man timer was tried and removed: restoring an archive of `/etc/systemd/network` cannot undo a cutover, because stopping systemd-networkd leaves the bridge and VLAN netdevs it created in place and the physical NIC still enslaved. Handing that NIC back to ifupdown yields a host running both stacks at once — an IP on a bridge port, which can never receive traffic — which is harder to diagnose than an unreachable host and appears asynchronously mid-troubleshooting. Recovery is an out-of-band console job; see `docs/hypervisor-deploy-runbook.md` Phase 3 step 5.
 
@@ -110,4 +131,4 @@ The handoff stops and disables `networking.service`, stops `ifup@<iface>.service
 - The hypervisor is a Layer-2 participant only; no routing, NAT, or inter-VLAN filtering on-host
 - Host IP addressing is DHCP-only on the infrastructure/server VLAN subinterface
 - DNS and hostname resolution are provided externally by the upstream DHCP server (dnsmasq) — no DNS/resolver configuration is staged anywhere in this repo; the `identity` role's `system_hostname` is what gets registered
-- `gather_facts: false` in `site.yml` — roles gather selectively; `networkd` pulls only the `network` subset
+- `gather_facts: false` in every stage playbook — roles gather selectively; `networkd` pulls only the `network` subset

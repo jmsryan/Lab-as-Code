@@ -1,0 +1,33 @@
+---
+# Stage 2 of ADR-0001: stage the VLAN-aware bridge config. Writes files under
+# /etc/systemd/network and runs the networkd cleanup; nothing is stopped,
+# started, or restarted. The cutover is stage-cutover.yml.
+#
+# networkd is not listed here. It is a dependency of hypervisor-networking
+# (roles/hypervisor-networking/meta/main.yml), which passes it
+# networkd_stage_primary=false and networkd_apply=false so there is exactly one
+# cutover, owned by hypervisor-networking. Listing it here as well would invoke
+# it a second time with different parameters, and that run would stage a
+# 10-<iface>.network that competes with the bridge config.
+
+- name: "Stage: network (stage only, no cutover)"
+  hosts: hypervisor
+  become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Refuse to cut over from the staging stage
+      # Extra vars outrank everything, so `-e hypervisor_networking_apply=true`
+      # would otherwise turn this stage into the cutover. That path belongs to
+      # stage-cutover.yml, behind its own gate.
+      ansible.builtin.assert:
+        that:
+          - not (hypervisor_networking_apply | default(false) | bool)
+        fail_msg: >-
+          hypervisor_networking_apply is true. This stage only stages config.
+          Run the cutover with stage-cutover.yml.
+      tags:
+        - always
+  roles:
+    - role: hypervisor-networking
+      tags:
+        - networking

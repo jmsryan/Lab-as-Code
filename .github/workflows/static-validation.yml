@@ -59,5 +59,12 @@ jobs:
         # inventory/ is gitignored, so the runner has none. --syntax-check
         # parses the playbook and every role it pulls in without needing a
         # host, so the "no inventory was parsed" warnings here are expected.
+        # Every stage is checked on its own (ADR-0001): site.yml does not
+        # import the cutover or reachability stages.
         working-directory: ansible
-        run: ansible-playbook site.yml --syntax-check
+        run: ansible-playbook --syntax-check site.yml stage-*.yml
+
+      - name: Script syntax check
+        run: |
+          sh -n scripts/deploy.sh
+          python3 -m py_compile scripts/assert-no-changes.py

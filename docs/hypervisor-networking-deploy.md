@@ -78,7 +78,8 @@ Optional behavior flags:
 - Verify the new `.network` and `.netdev` files reflect your VLAN plan.
 
 3) **Apply**
-- Set `hypervisor_networking_apply: true` and re-run the playbook.
+- Run `stage-cutover.yml` (via `scripts/deploy.sh cutover`), which sets
+  `hypervisor_networking_apply: true` for that stage only. See ADR-0001.
 - The role restarts `systemd-networkd` and ends the play if networking changes.
 
 4) **Reconnect**
@@ -116,7 +117,7 @@ After applying:
 - Set `net_phys_iface`, `net_bridge_name`, `net_server_vlan`, `net_allowed_vlans`
 - Run playbook with `hypervisor_networking_apply: false` to stage configs
 - Review staged files under `/etc/systemd/network/`
-- Re-run with `hypervisor_networking_apply: true` to apply and restart networking
+- Run `scripts/deploy.sh cutover` to apply and restart networking
 - Reconnect by FQDN; the pinned bridge MAC is expected to hold the lease
 
 ---

@@ -1,0 +1,12 @@
+---
+# Stage 1 of ADR-0001 (docs/adr/0001-staged-deployment.md): host identity,
+# base packages, and SSH hardening. Low risk; rerun freely.
+
+- name: "Stage: base"
+  hosts: hypervisor
+  become: true
+  gather_facts: false
+  roles:
+    - identity
+    - baseline
+    - security

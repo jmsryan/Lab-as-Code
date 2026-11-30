@@ -1,5 +1,25 @@
 ## Unreleased
 
+- Implements ADR-0001 (staged deployment). The run is split into
+  `ansible/stage-base.yml`, `stage-network.yml`, `stage-virtualization.yml`,
+  `stage-cutover.yml`, and `stage-reachability.yml`; `site.yml` now only
+  imports stages 1-3 and behaves as before. `scripts/deploy.sh` runs the
+  stages in order, and `scripts/assert-no-changes.py` reruns each stage and
+  fails unless it reports zero changes. The cutover is no longer reachable
+  with `-e hypervisor_networking_apply=true`: `stage-network.yml` refuses it,
+  and `stage-cutover.yml` requires `-e hypervisor_cutover_confirmed=true`. CI
+  syntax-checks every stage. ADR-0001 gains an amendment recording that
+  virtualization now runs before the cutover.
+- Validates ADR-0001 from a wiped disk (2026-11-29): Debian 13.6 reinstalled
+  over the JetKVM, then `scripts/deploy.sh` converged base, network, and
+  virtualization, each passing the zero-change rerun, first via the lease IP
+  and again via the permanent FQDN after the DNS-registration reboot. The
+  system disk is now one LVM root (was separate `/var` and `/srv`), so the
+  libvirt pool at `/var/lib/libvirt/images` has the full disk. The bootstrap
+  procedure documents choosing the target disk by model (the installer names
+  USB drives first), booting the installer in UEFI mode on the Dell, and the
+  JetKVM dropping Shift on fast typing.
+
 - Docs audited against the code and the live host (2026-09-30; `site.yml
   --check` reported `changed=0`). Corrected: the `net_*` inventory variables
   are required on every run, not only for the cutover; networking is gated by

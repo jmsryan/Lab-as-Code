@@ -1,0 +1,32 @@
+---
+# Stage 5 of ADR-0001: prove the host is reachable over a fresh connection.
+# Read-only. Run after stage-cutover.yml, whose play ends mid-connection.
+
+- name: "Stage: reachability"
+  hosts: hypervisor
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Drop any persistent connection left over from an earlier play
+      ansible.builtin.meta: reset_connection
+
+    - name: Wait for the host to accept a new connection
+      # Inventory targets the permanent FQDN, so a moved lease only needs
+      # dnsmasq to re-point the A record; the timeout allows for that.
+      ansible.builtin.wait_for_connection:
+        delay: 5
+        timeout: 300
+
+    - name: Gather network facts
+      ansible.builtin.setup:
+        gather_subset:
+          - "!all"
+          - "!min"
+          - network
+
+    - name: Report the interface carrying the default route
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} is reachable at
+          {{ ansible_facts.default_ipv4.address | default('unknown') }} via
+          {{ ansible_facts.default_ipv4.interface | default('unknown') }}.

@@ -92,8 +92,17 @@ to make sure a reused drive or host gets a genuinely clean first boot
 
 ### 3. Install the Base Operating System
 
-- Boot the system from the Debian installation USB
-- Install a minimal Debian system
+- Boot the system from the Debian installation USB, in **UEFI** mode. On the
+  current hardware (Dell Precision T3600) press F12 during the Dell logo for
+  the one-time boot menu and choose the USB under **UEFI BOOT** (listed as
+  `UEFI: INT13(,0x82)`), not "USB Storage Device" under **LEGACY BOOT**,
+  which would install in BIOS mode. This firmware ignores an `efibootmgr
+  --bootnext` entry for the USB, so the boot menu is the reliable path.
+- Over the JetKVM, keystrokes sent faster than a person types can lose Shift
+  (`;` arrives as `:`, `|` as `\`, capitals as lower case). Type or paste
+  console commands one at a time and check the line before pressing Enter.
+- Install a minimal Debian system: in software selection, untick the desktop
+  environment and tick only **SSH server** and **standard system utilities**
 - Set a **deliberate, durable root password** and store it securely (e.g., a
   password manager) — this is **not** a throwaway installation-time password.
   Ansible's `security` role never locks or overwrites it, and it becomes the
@@ -108,6 +117,15 @@ to make sure a reused drive or host gets a genuinely clean first boot
   out of its home directory before that first run; the deletion is
   irreversible.
 - Configure networking using DHCP
+- Partition with **Guided – use entire disk and set up LVM** → **All files in
+  one partition**, using the whole volume group. One root filesystem keeps
+  libvirt's storage pool (`/var/lib/libvirt/images`, see the `kvm` role) on
+  the disk's full capacity; the "separate /var and /srv" scheme used before
+  2026-11-29 left the pool on a 12 GB `/var` with 422 GB idle on `/srv`.
+- **Pick the target disk by model and size, not by device name.** The
+  installer enumerates USB drives first, so with both bootstrap USB drives
+  plugged in the installer and `CIDATA` drives take `sda`/`sdb` and the system
+  disk is not `sda` — and the installer pre-selects the first entry.
 - Install to the intended system disk. If any disk still carries LVM from an
   earlier install, guided partitioning can stop with **"Volume group name
   already in use"**: it names the new volume group `<hostname>-vg`, and an old

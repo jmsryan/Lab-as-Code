@@ -1,0 +1,35 @@
+---
+# Stage 4 of ADR-0001: hand the NIC from ifupdown to systemd-networkd and the
+# bridge. HIGH RISK, and deliberately not part of site.yml.
+#
+# The play ends at the cutover (meta: end_play in hypervisor-networking); that
+# is the stage boundary. stage-reachability.yml opens a fresh connection next.
+# There is no automatic rollback: recovery is a console job, see
+# docs/hypervisor-deploy-runbook.md Phase 3 step 5.
+#
+# Blocked until "The handoff may drop the host's address before networkd
+# starts" in docs/future-work.md is resolved.
+
+- name: "Stage: network cutover"
+  hosts: hypervisor
+  become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Require explicit confirmation that console access is available
+      # The approval gate. scripts/deploy.sh sets this after an interactive
+      # prompt; a pipeline sets it from a protected environment with a
+      # required reviewer. Either way a bare ansible-playbook run cannot cut
+      # over by accident.
+      ansible.builtin.assert:
+        that:
+          - hypervisor_cutover_confirmed | default(false) | bool
+        fail_msg: >-
+          Refusing to cut over. Confirm out-of-band console access, then
+          pass -e hypervisor_cutover_confirmed=true (or use
+          scripts/deploy.sh cutover).
+  roles:
+    - role: hypervisor-networking
+      vars:
+        hypervisor_networking_apply: true
+      tags:
+        - networking

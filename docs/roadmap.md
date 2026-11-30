@@ -139,7 +139,8 @@ Work, in order:
 > **Steps 3–4 superseded by [ADR-0001](adr/0001-staged-deployment.md).** The
 > cutover becomes its own gated stage, and `end_play` is the stage boundary
 > rather than a defect. The next stage reconnects and proves reachability.
-> Steps 1–2 stand.
+> Steps 1–2 stand. Implemented 2026-11-29: `ansible/stage-*.yml` and
+> `scripts/deploy.sh`.
 
 ---
 

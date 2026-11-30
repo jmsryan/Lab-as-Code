@@ -1,0 +1,13 @@
+---
+# Stage 3 of ADR-0001: the host-side KVM/libvirt stack. Runs before the
+# cutover: it does not depend on the bridge existing, and the runbook already
+# converged it before the networking migration.
+
+- name: "Stage: virtualization"
+  hosts: hypervisor
+  become: true
+  gather_facts: false
+  roles:
+    - role: kvm
+      tags:
+        - kvm

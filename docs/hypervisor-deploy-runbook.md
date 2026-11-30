@@ -14,7 +14,13 @@ is self-contained and includes its own DHCP-DNS registration proof (Phase
 and 4 cover that migration; they are implemented but **not yet validated on
 real hardware**, and are optional/deferred until bridge work resumes.
 
-**Status:** Phases 0-2.5 (the full MVP path) meet the project's validation
+**Status (2026-11-29):** rebuilt again from a wiped disk, this time driven
+through the JetKVM console and converged with `scripts/deploy.sh` (ADR-0001
+stages). Every stage converged on its first run and reported zero changes on
+its rerun, both via the lease-IP override and, after the Phase 2.5 reboot,
+via the permanent FQDN. Root over SSH was refused; root at the console worked.
+
+**Earlier status:** Phases 0-2.5 (the full MVP path) meet the project's validation
 bar. On 2026-09-29 the host was reinstalled from a wiped disk and taken through
 every gate in this runbook, in order: the first `site.yml` run converged with
 no failures, the second made zero changes, and after the Phase 2.5 reboot a
@@ -42,9 +48,9 @@ This runbook drives the existing guides rather than restating them:
   — a solid hostname/DHCP/sudo/break-glass posture with no bridge/VLAN work.
   **Confirmed working end-to-end on real hardware.**
 - `networkd` and `hypervisor-networking` stage the bridge config on every run
-  (Phase 2). The cutover itself (Phases 3-4) is optional and deferred: gated on
-  `-e hypervisor_networking_apply=true`, not required for MVP, and not yet
-  validated on this install.
+  (Phase 2). The cutover itself (Phases 3-4) is optional and deferred: it is
+  its own gated stage, `stage-cutover.yml` (ADR-0001), not part of `site.yml`,
+  not required for MVP, and not yet validated on this install.
 - Does **not** cover VM creation (Terraform, a later release).
 - Assumes the architectural intent in `docs/hypervisor-design.md` and
   `docs/automation-boundaries.md`.
@@ -89,7 +95,7 @@ Phase 2.5  DNS registration checkpoint (MVP's DNS proof — no bridge required)
 Phase 3    Networking cutover to the bridge (RISKY — needs console/OOB)
   ├─ stage already happened in Phase 2; re-run to confirm it is a no-op
   │     └─ gate: exactly the five approved units staged, no static addressing
-  ├─ apply:  --tags networking  -e hypervisor_networking_apply=true
+  ├─ apply:  scripts/deploy.sh cutover   (stage-cutover.yml → stage-reachability.yml)
   ├─ reconnect on br0.<vlan> — SAME FQDN, no inventory edit (dnsmasq re-points A)
   │     └─ the IP should HOLD: bridge MAC pinned to the NIC + ClientIdentifier=mac (unproven)
   └─ if it does not come back: recover from the console — there is no automatic rollback
@@ -390,10 +396,15 @@ cutover is too late.
 > networkd starts" in `docs/future-work.md`.
 
 ```bash
-ansible-playbook site.yml --tags networking -e hypervisor_networking_apply=true
+scripts/deploy.sh cutover     # from the repo root
 ```
 
-The role restarts `systemd-networkd` and ends the play.
+After re-converging stages 1-3, the script asks you to confirm console access,
+then runs `stage-cutover.yml` with `-e hypervisor_cutover_confirmed=true`. The
+role restarts `systemd-networkd` and ends the play. The script then runs
+`stage-reachability.yml`, which reconnects over a fresh connection, and
+re-checks stages 1-3 for zero changes. Running `stage-cutover.yml` directly
+without the confirmation variable fails before touching the host.
 
 ### 3. Reconnect
 
@@ -591,8 +602,8 @@ From another host or the router:
 - **Expected `site.yml` to leave networking alone** → it no longer does. The
   `never` tag is gone, so a default run stages the bridge config and runs the
   networkd-config cleanup, which deletes any `/etc/systemd/network` unit outside
-  the approved five. It still does not cut over — that needs
-  `-e hypervisor_networking_apply=true`.
+  the approved five. It still does not cut over — that is `stage-cutover.yml`,
+  and `stage-network.yml` refuses `-e hypervisor_networking_apply=true`.
 - **Applied networking without console/OOB access** → an unexpected IP move
   locks you out with no way back. There is no automatic rollback and root over
   SSH is blocked unconditionally, so the console is the only recovery path.

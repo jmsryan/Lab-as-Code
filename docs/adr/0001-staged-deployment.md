@@ -162,6 +162,29 @@ unreachable host. Recovery remains an out-of-band console procedure
 ([hypervisor-deploy-runbook.md](../hypervisor-deploy-runbook.md), Phase 3
 step 5), and the approval gate in front of the cutover is the mitigation.
 
+## Amendments
+
+### 2026-11-29 — Stage order and implementation
+
+Implemented as `ansible/stage-*.yml`, `scripts/deploy.sh`, and
+`scripts/assert-no-changes.py`. Two departures from the Decision above:
+
+- **Virtualization runs before the cutover**, not after reachability. `kvm`
+  does not need the bridge, and the runbook already converged it before the
+  networking migration. The order is base → network (stage only) →
+  virtualization → cutover (gated, not in `site.yml`) → reachability.
+- **The zero-change gate is a shared checker, not a playbook task.** Ansible
+  has no fail-on-change switch, so "every stage reports zero changes on its
+  second run" cannot be asserted from inside a play.
+  `scripts/assert-no-changes.py` runs a stage with the `ansible.posix.json`
+  callback and fails on any change; the script and CI both call it, which
+  keeps rule 2's intent: one gate, called the same way by every runner.
+
+The cutover approval is enforced in Ansible as well as in the runner:
+`stage-cutover.yml` refuses to run without
+`-e hypervisor_cutover_confirmed=true`, and `stage-network.yml` refuses
+`hypervisor_networking_apply=true`.
+
 ## Revisit When
 
 CI runs the real-host stages and the script has nothing left to do. Delete the
