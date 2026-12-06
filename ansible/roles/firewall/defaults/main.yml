@@ -1,0 +1,10 @@
+---
+# IPv4 networks allowed to reach SSH. Required, and set in private inventory:
+# the networks are operational values (CLAUDE.md "Key Design Constraints").
+# The role refuses to run with an empty list, which would allow SSH only over
+# Tailscale.
+firewall_ssh_allowed_cidrs: []
+
+# Interface whose peers may reach SSH regardless of the list above. Tailscale
+# authenticates its peers itself; set by the tailscale role.
+firewall_tailscale_iface: tailscale0

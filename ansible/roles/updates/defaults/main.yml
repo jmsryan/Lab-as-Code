@@ -1,0 +1,19 @@
+---
+# Origins unattended-upgrade may install from. Security updates only, per
+# docs/hypervisor-design.md §9 ("no unattended feature upgrades"). Tailscale is
+# the exception: it is the remote-management path, and a stale client is the
+# thing most likely to strand it. `${distro_codename}` is expanded by
+# unattended-upgrade itself, not by Jinja.
+updates_origins_patterns:
+  - "origin=Debian,codename=${distro_codename}-security,label=Debian-Security"
+  - "site=pkgs.tailscale.com"
+
+updates_remove_unused_kernels: true
+
+# Off by default. An automatic reboot of a hypervisor takes every guest down
+# with it, which is not the "controlled reboot policy" of hypervisor-design.md
+# §9. With this off, a security update that needs a reboot (kernel, libc)
+# leaves /var/run/reboot-required on the host and the reboot is an operator
+# decision. The reboot time applies only when this is true.
+updates_automatic_reboot: false
+updates_automatic_reboot_time: "04:00"

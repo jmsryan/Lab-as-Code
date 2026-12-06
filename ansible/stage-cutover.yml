@@ -1,5 +1,5 @@
 ---
-# Stage 4 of ADR-0001: hand the NIC from ifupdown to systemd-networkd and the
+# Stage 5 of ADR-0001: hand the NIC from ifupdown to systemd-networkd and the
 # bridge. HIGH RISK, and deliberately not part of site.yml.
 #
 # The play ends at the cutover (meta: end_play in hypervisor-networking); that

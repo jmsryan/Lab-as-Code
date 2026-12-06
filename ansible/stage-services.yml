@@ -1,0 +1,25 @@
+---
+# Stage 4 of ADR-0001: host services — unattended security updates, the
+# Tailscale management path, and the nftables host firewall. Low risk: the
+# firewall refuses an allowlist that would lock out the running controller and
+# proves a new connection gets in after loading.
+#
+# Runs before the cutover. Nothing here needs the bridge, and the firewall
+# accepts DHCP replies, so the cutover's new lease on br0.<vlan> is not
+# blocked. tailscale precedes firewall so the tailscale0 rule has an interface
+# to match.
+
+- name: "Stage: services"
+  hosts: hypervisor
+  become: true
+  gather_facts: false
+  roles:
+    - role: updates
+      tags:
+        - updates
+    - role: tailscale
+      tags:
+        - tailscale
+    - role: firewall
+      tags:
+        - firewall

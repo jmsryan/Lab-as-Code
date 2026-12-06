@@ -7,8 +7,8 @@
 # only logic here, and a pipeline replaces it with a protected environment.
 #
 # Usage:
-#   scripts/deploy.sh [ansible-playbook args...]          stages 1-3
-#   scripts/deploy.sh cutover [ansible-playbook args...]  stages 1-3, then the
+#   scripts/deploy.sh [ansible-playbook args...]          stages 1-4
+#   scripts/deploy.sh cutover [ansible-playbook args...]  stages 1-4, then the
 #                                                         gated cutover
 # Extra args are passed to every stage, e.g. -e ansible_host=<bootstrap-fqdn>
 # on a fresh host.
@@ -36,6 +36,7 @@ stage() {
 stage stage-base.yml "$@"
 stage stage-network.yml "$@"
 stage stage-virtualization.yml "$@"
+stage stage-services.yml "$@"
 
 [ "$mode" = cutover ] || exit 0
 
@@ -53,6 +54,6 @@ ansible-playbook stage-cutover.yml -e hypervisor_cutover_confirmed=true "$@"
 ansible-playbook stage-reachability.yml "$@"
 
 # Prove the earlier stages are still no-ops on the migrated host.
-for p in stage-base.yml stage-network.yml stage-virtualization.yml; do
+for p in stage-base.yml stage-network.yml stage-virtualization.yml stage-services.yml; do
   "$here/assert-no-changes.py" "$p" "$@"
 done

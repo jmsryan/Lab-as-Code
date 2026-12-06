@@ -1,0 +1,120 @@
+---
+# firewall role — default-deny inbound host firewall (docs/hypervisor-design.md
+# §8), in nftables.
+#
+# Owns one table, inet hypervisor_filter. libvirt and tailscaled each keep
+# their own nftables tables and are left alone, so this never flushes the
+# ruleset. Covers IPv4 and IPv6 in one inet table.
+#
+# Ordering rationale:
+#   1. Refuse an allowlist that would lock out the connection running this.
+#   2. Install and validate the ruleset (`nft -c`) before it is loaded.
+#   3. Load it, then prove a NEW connection still gets in.
+
+- name: Assert an SSH allowlist is defined
+  ansible.builtin.assert:
+    that:
+      - firewall_ssh_allowed_cidrs | length > 0
+    fail_msg: >-
+      firewall_ssh_allowed_cidrs is empty. Set it in inventory to the IPv4
+      networks that may reach SSH (docs/ansible-inventory.md).
+    quiet: true
+
+- name: Install nftables
+  ansible.builtin.package:
+    name: nftables
+    state: present
+
+- name: Find the address Ansible is connecting from
+  # Not under become: sudo resets the environment and drops SSH_CLIENT.
+  ansible.builtin.shell: echo "${SSH_CLIENT%% *}"
+  become: false
+  register: firewall_controller
+  changed_when: false
+  check_mode: false
+
+- name: Check that this connection would survive the new ruleset
+  # Allowed if the controller is inside the allowlist, or its traffic arrives
+  # on the Tailscale interface (the return route tells which).
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import ipaddress, subprocess, sys
+        ip, iface, nets = sys.argv[1:]
+        nets = nets.split(",")
+        addr = ipaddress.ip_address(ip)
+        if any(addr in ipaddress.ip_network(n, strict=False) for n in nets):
+            print("allowlist")
+        else:
+            route = subprocess.run(["ip", "route", "get", ip], capture_output=True, text=True).stdout
+            print("interface" if f" dev {iface} " in route + " " else "blocked")
+      - "{{ firewall_controller.stdout }}"
+      - "{{ firewall_tailscale_iface }}"
+      - "{{ firewall_ssh_allowed_cidrs | join(',') }}"
+  become: false
+  register: firewall_lockout_check
+  changed_when: false
+  check_mode: false
+  when: firewall_controller.stdout | length > 0
+
+- name: Refuse a ruleset that would lock out this controller
+  when: firewall_lockout_check is not skipped
+  ansible.builtin.assert:
+    that:
+      - firewall_lockout_check.stdout != 'blocked'
+    fail_msg: >-
+      This controller connects from {{ firewall_controller.stdout }}, which is
+      not in firewall_ssh_allowed_cidrs {{ firewall_ssh_allowed_cidrs }} and
+      does not arrive over {{ firewall_tailscale_iface }}. Loading the ruleset
+      would lock it out.
+    quiet: true
+
+- name: Install the nftables ruleset
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  register: firewall_conf
+  notify: Reload nftables
+
+- name: Ensure nftables loads the ruleset at boot
+  ansible.builtin.systemd:
+    name: nftables
+    enabled: true
+    state: started
+
+- name: Load the changed ruleset now
+  # Flushed here rather than at the end of the play: the reachability check
+  # below must run against the new ruleset.
+  ansible.builtin.meta: flush_handlers
+
+- name: Prove a new connection still gets in
+  when: firewall_conf is changed and not ansible_check_mode
+  block:
+    - name: Drop the existing connection, which conntrack would let through
+      ansible.builtin.meta: reset_connection
+
+    - name: Open a new connection through the firewall
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+
+- name: Read the loaded input chain
+  # In check mode on a host without the table yet, there is nothing to read.
+  when: not (ansible_check_mode and firewall_conf is changed)
+  ansible.builtin.command: /usr/sbin/nft list chain inet hypervisor_filter input
+  register: firewall_chain
+  changed_when: false
+  check_mode: false
+
+- name: Assert the input chain is loaded with a drop policy
+  when: firewall_chain is not skipped
+  ansible.builtin.assert:
+    that:
+      - "'policy drop' in firewall_chain.stdout"
+    fail_msg: "inet hypervisor_filter input is not default-deny: {{ firewall_chain.stdout }}"
+    quiet: true

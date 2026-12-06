@@ -1,0 +1,6 @@
+---
+# Tailscale's own Debian repository. The suite must match the host's release;
+# it is fixed rather than read from facts so the role needs no fact gathering.
+tailscale_repo_url: https://pkgs.tailscale.com/stable/debian
+tailscale_repo_suite: trixie
+tailscale_repo_key_url: "{{ tailscale_repo_url }}/{{ tailscale_repo_suite }}.noarmor.gpg"

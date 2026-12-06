@@ -1,0 +1,18 @@
+// Managed by Ansible (roles/updates). Local edits are overwritten.
+//
+// Sorts after the package's own 50unattended-upgrades, which stays untouched
+// so package upgrades never prompt over a modified conffile. "#clear" erases
+// the list that file defined before this one is set.
+// Per apt.conf(5): https://manpages.debian.org/trixie/apt/apt.conf.5.en.html
+#clear Unattended-Upgrade::Origins-Pattern;
+Unattended-Upgrade::Origins-Pattern {
+{% for pattern in updates_origins_patterns %}
+        "{{ pattern }}";
+{% endfor %}
+};
+
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "{{ updates_remove_unused_kernels | bool | lower }}";
+Unattended-Upgrade::Automatic-Reboot "{{ updates_automatic_reboot | bool | lower }}";
+{% if updates_automatic_reboot | bool %}
+Unattended-Upgrade::Automatic-Reboot-Time "{{ updates_automatic_reboot_time }}";
+{% endif %}

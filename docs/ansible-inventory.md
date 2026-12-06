@@ -38,6 +38,10 @@ all:
       net_bridge_name: "br0"
       net_server_vlan: <VLAN_ID>
       net_allowed_vlans: [<VLAN_ID>, <VLAN_ID>, <VLAN_ID>]
+
+      # Required by the firewall role (stage 4)
+      firewall_ssh_allowed_cidrs:
+        - "<MGMT_CIDR>"
 ```
 
 ---
@@ -56,6 +60,7 @@ all:
 - `system_hostname` is also what the DHCP client advertises upstream, so it's what the network's DNS (dnsmasq) resolves the host by — after a hostname change, this only takes effect once the DHCP lease is renewed (reboot, or manual renewal from console); see `docs/hypervisor-deploy-runbook.md` Phase 2.5
 - `net_phys_iface`, `net_bridge_name`, `net_server_vlan`, `net_allowed_vlans` are consumed by `hypervisor-networking`, which runs on every default `site.yml` run to stage the bridge config (the cutover itself stays gated on `hypervisor_networking_apply`). The role asserts all four, so a run fails without them
 - `net_phys_iface` must be the physical NIC name (e.g., `eno1`)
+- `firewall_ssh_allowed_cidrs` lists the IPv4 networks allowed to reach SSH through the host firewall. Required: the `firewall` role fails on an empty list, and refuses to load a ruleset that would exclude the address the running controller connects from. Peers on Tailscale are allowed by interface and need no entry
 - `net_bridge_name` defaults to `br0` but can be changed
 - `net_server_vlan` is the host's own VLAN (PVID)
 - `net_allowed_vlans` must include `net_server_vlan`

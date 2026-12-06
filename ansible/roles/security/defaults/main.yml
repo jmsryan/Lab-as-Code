@@ -1,5 +1,5 @@
 ---
-# TODO: IPv6 firewall coverage required before this role is considered complete.
+# TODO: IPv6 SSH access is still declined rather than secured.
 #
 # The exposure this describes is currently held closed at the other end: the
 # hypervisor-networking role sets IPv6AcceptRA=no on the server VLAN
@@ -8,9 +8,9 @@
 # it, and it is the only thing standing between this host and a routable IPv6
 # address that SSH hardening alone would not protect.
 #
-# When firewall tasks are added, rules must cover both IPv4 and IPv6 — use
-# nftables inet/ip6 tables, or ensure ufw has IPV6=yes with matching rules —
-# and IPv6AcceptRA should be flipped back to yes in the same change.
+# The firewall role (stage 4) now loads an nftables inet table, so the input
+# policy is default-deny for IPv6 too — but its SSH allowlist is IPv4 only.
+# Flip IPv6AcceptRA back to yes together with an IPv6 allowlist decision.
 
 # Root's console password is the platform's break-glass credential — set by
 # hand at install time (docs/hypervisor-bootstrap.md Step 3) and never

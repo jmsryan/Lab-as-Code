@@ -87,29 +87,33 @@ by that rebuild.
 | cloud-init bootstrap | Yes | Yes | Runbook Phase 0 |
 | `identity` role | Yes | Yes | Hostname, DHCP option 12, `svc-ansible`, prunes other human accounts |
 | `baseline` role | Yes | Yes | Timezone, base packages, chrony |
-| `security` role | **Partial** | Yes, for what exists | Authoritative `sshd_config` and root-account policy validated; firewall and unattended updates not built — see gaps below |
+| `security` role | Yes | Yes | Authoritative `sshd_config` and root-account policy. IPv6 caveat below |
 | `kvm` role | Yes | Yes | libvirt, storage pool, `virsh` without sudo; removes default NAT network |
+| `updates` role | Yes | Yes | Stage 4. Security origin plus the Tailscale repo, daily; no automatic reboot |
+| `tailscale` role | Yes | Yes | Stage 4. Installs and runs the client; joining the tailnet is a one-time manual login |
+| `firewall` role | Yes | Yes | Stage 4. nftables default-deny inbound; SSH from the inventory allowlist and `tailscale0` |
 | DHCP-DNS registration | Yes | Yes | Runbook Phase 2.5: permanent name resolved via dnsmasq after reboot |
 | `networkd` migration | Yes | **No** | Legacy stack handoff; runs as a `hypervisor-networking` dependency. A suspected ordering defect blocks the next cutover — see future-work.md |
 | `hypervisor-networking` bridge/VLAN | Yes | Staged only | The 2026-09-29 rebuild staged the bridge config and did not cut over. A cutover on the previous install (2026-08-15) survived a reboot |
 | Bridge MAC pinning | Yes | **No** | On this install the pin applies at the cutover, since no bridge exists yet. See future-work.md |
 | Terraform VM lifecycle | No | — | Roadmap Stage 3; not in the repo |
-| Overlay network client | No | — | `hypervisor-design.md` §7 is design intent |
+| Overlay network client | Yes | Yes | Tailscale, via the `tailscale` role |
 | CI (static validation) | Yes | Yes | Lint and syntax only, no lab access. Roadmap Stage 1 |
 
-### Known gaps in the `security` role
+### Known gaps in host security
 
-The role currently owns the whole `sshd_config` (templated, validated with
-`sshd -t`), restricts SSH to `svc-ansible`, and manages root's account lock. It
-does **not** yet implement:
+The `security` role owns the whole `sshd_config` (templated, validated with
+`sshd -t`), restricts SSH to `svc-ansible`, and manages root's account lock.
+The host firewall and unattended updates are the `firewall` and `updates`
+roles in stage 4 (`ansible/stage-services.yml`). Remaining gaps:
 
-- **Host firewall.** No default-deny inbound policy exists. `hypervisor-design.md`
-  §8 describes this as design intent, not current state.
-- **Unattended security updates.** No automatic update mechanism is configured.
-  `hypervisor-design.md` §9 is likewise intent.
-- **IPv6 coverage.** Tracked as a TODO in the role's defaults. Exposure is held
-  closed at the other end by `IPv6AcceptRA=no` on the server VLAN subinterface —
-  declining connectivity rather than securing it.
-
-Both firewall and unattended-upgrade work must land before the role matches the
-design document.
+- **IPv6 is still declined, not secured.** The firewall's `inet` table covers
+  IPv6, but SSH is allowlisted for IPv4 only, and `IPv6AcceptRA=no` on the
+  server VLAN subinterface is still in place. Flipping it to `yes` (the TODO
+  in `roles/security/defaults/main.yml`) needs an IPv6 allowlist decision
+  first.
+- **Reboots after kernel updates are manual.** `updates_automatic_reboot` is
+  off by design; check for `/var/run/reboot-required`.
+- **Joining Tailscale is manual.** The role installs the client but cannot
+  log in without an auth key, which waits on the secrets decision (roadmap
+  Stage 2).

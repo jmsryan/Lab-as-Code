@@ -1,0 +1,61 @@
+---
+# updates role — unattended security updates (docs/hypervisor-design.md §9).
+#
+# Debian's own machinery does the work: apt-daily.timer refreshes the package
+# lists, apt-daily-upgrade.timer runs unattended-upgrade. This role only turns
+# it on and narrows what it may install. The package's 50unattended-upgrades
+# is left untouched; overrides go in a later-sorting file.
+
+- name: Install unattended-upgrades
+  ansible.builtin.package:
+    name: unattended-upgrades
+    state: present
+
+- name: Enable the daily package-list refresh and unattended upgrade
+  ansible.builtin.template:
+    src: 20auto-upgrades.j2
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Restrict unattended upgrades to the allowed origins
+  ansible.builtin.template:
+    src: 52unattended-upgrades-local.j2
+    dest: /etc/apt/apt.conf.d/52unattended-upgrades-local
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Ensure the apt timers are enabled and running
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
+
+- name: Read the origins apt will actually use
+  # Proves the "#clear" took effect: without it, apt merges this list into the
+  # one from 50unattended-upgrades instead of replacing it.
+  ansible.builtin.command: apt-config dump Unattended-Upgrade::Origins-Pattern
+  register: updates_effective
+  changed_when: false
+  check_mode: false
+
+- name: Assert unattended upgrades are limited to the allowed origins
+  # Skipped in check mode: the templates above were not written, so apt still
+  # reports the previous configuration.
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - >-
+        (updates_effective.stdout | regex_findall('Origins-Pattern:: "([^"]*)"'))
+        == updates_origins_patterns
+    fail_msg: >-
+      apt resolves Unattended-Upgrade::Origins-Pattern to
+      {{ updates_effective.stdout | regex_findall('Origins-Pattern:: "([^"]*)"') }},
+      expected {{ updates_origins_patterns }}. Another file in
+      /etc/apt/apt.conf.d is probably adding origins after this role's.
+    quiet: true

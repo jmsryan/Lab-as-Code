@@ -25,7 +25,7 @@ ansible-galaxy collection install -r requirements.yml
 # Dry-run check mode against hypervisor
 ansible-playbook site.yml --check --diff
 
-# Full run (stages 1-3; no cutover)
+# Full run (stages 1-4; no cutover)
 ansible-playbook site.yml
 
 # Staged run with the zero-change gate after each stage (ADR-0001). From the
@@ -35,9 +35,10 @@ scripts/deploy.sh
 # A single stage
 ansible-playbook stage-base.yml
 
-# Run only the kvm role. Ansible does NOT auto-tag roles by name, and only
-# kvm (and the two networking roles) carry tags — identity, baseline, and
-# security are untagged; select them with stage-base.yml instead.
+# Run only the kvm role. Ansible does NOT auto-tag roles by name. kvm,
+# updates, tailscale, firewall (and the two networking roles) carry tags —
+# identity, baseline, and security are untagged; select them with
+# stage-base.yml instead.
 # A --tags value matching nothing exits 0 with an empty PLAY RECAP.
 ansible-playbook site.yml --tags kvm
 
@@ -74,15 +75,16 @@ See `docs/ansible-inventory.md` for full variable notes and `docs/ansible-invent
 
 ## Role Architecture
 
-Per ADR-0001 (`docs/adr/0001-staged-deployment.md`), the run is split into stage playbooks in `ansible/`, and `site.yml` only imports stages 1-3:
+Per ADR-0001 (`docs/adr/0001-staged-deployment.md`), the run is split into stage playbooks in `ansible/`, and `site.yml` only imports stages 1-4:
 
 | Stage | Playbook | In `site.yml` |
 |---|---|---|
 | 1 Base | `stage-base.yml` — identity, baseline, security | yes |
 | 2 Network | `stage-network.yml` — hypervisor-networking, stage only; asserts apply is off | yes |
 | 3 Virtualization | `stage-virtualization.yml` — kvm | yes |
-| 4 Cutover | `stage-cutover.yml` — apply on; refuses without `-e hypervisor_cutover_confirmed=true` | **no** |
-| 5 Reachability | `stage-reachability.yml` — reset connection, `wait_for_connection`; read-only | no |
+| 4 Services | `stage-services.yml` — updates, tailscale, firewall | yes |
+| 5 Cutover | `stage-cutover.yml` — apply on; refuses without `-e hypervisor_cutover_confirmed=true` | **no** |
+| 6 Reachability | `stage-reachability.yml` — reset connection, `wait_for_connection`; read-only | no |
 
 `scripts/deploy.sh` runs the stages in order and, after each, `scripts/assert-no-changes.py`, which reruns the stage and fails if anything changed. It is a thin sequencer that a CI pipeline will replace; keep gates in playbooks or the checker, not in shell.
 
@@ -91,10 +93,12 @@ The roles, in order:
 1. **identity** — permanent hostname and system identity (replaces cloud-init bootstrap identity)
 2. **baseline** — base packages and OS configuration
 3. **security** — SSH hardening (authoritative `sshd_config`, SSH restricted to
-   `svc-ansible`, `PermitRootLogin no`) and root account policy. A host firewall and
-   unattended security updates are design intent in `docs/hypervisor-design.md`
-   §8-9 but are **not implemented**; see `docs/README.md` for current state.
+   `svc-ansible`, `PermitRootLogin no`) and root account policy. The host firewall
+   and unattended updates are their own roles in stage 4, below.
 4. **hypervisor-networking** — configures a VLAN-aware Linux bridge (`br0`) with the physical NIC enslaved; stages configs under `/etc/systemd/network/`; apply is gated behind `hypervisor_networking_apply: false` by default
+5. **updates** (stage 4) — unattended-upgrades limited to Debian security and the Tailscale repo; overrides go in `52unattended-upgrades-local` so the package's own conffile stays untouched. **No automatic reboot** by default (`updates_automatic_reboot: false`): rebooting a hypervisor takes every guest down
+6. **tailscale** (stage 4) — installs the client and keeps `tailscaled` running; does **not** join the tailnet (that needs a login or an auth key, and there is no secrets mechanism yet). Once joined, asserts `accept-dns=false` and `accept-routes=false`
+7. **firewall** (stage 4) — nftables, one table (`inet hypervisor_filter`), input policy drop; SSH from `firewall_ssh_allowed_cidrs` (private inventory) and on `tailscale0`. Never flushes the ruleset, so libvirt's and tailscaled's own tables survive. Refuses to load a ruleset that would lock out the running controller, then proves a fresh connection gets in
 
 **networkd** is not listed in any stage playbook. It is a dependency of `hypervisor-networking` (`roles/hypervisor-networking/meta/main.yml`), which passes it `networkd_stage_primary: false` and `networkd_apply: false`. Listing it separately would invoke it a second time with different parameters — Ansible only deduplicates a role when its parameters match — and that run would stage a `10-<iface>.network` competing with the bridge config. Dependencies inherit the parent's tags, so it carries `networking` exactly as its parent does.
 
