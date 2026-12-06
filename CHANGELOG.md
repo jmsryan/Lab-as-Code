@@ -1,4 +1,26 @@
-## Unreleased
+## v0.3.0 - 2026-12-06 (pre-release)
+
+Scope: the hypervisor layer, complete. A wiped disk becomes a hardened Debian
+13 hypervisor on a VLAN-aware bridge through six ADR-0001 stages, each gated
+by a zero-change rerun, validated end to end on real hardware on 2026-11-29.
+
+What this release does not do yet: create VMs (Terraform, roadmap
+Milestone 3), configure guests, run anything but static checks in CI, or
+secure IPv6 beyond declining router advertisements. See `docs/roadmap.md`.
+
+- Docs brought up to date for a pause point. The root README now describes
+  what is built, how it runs, the design decisions behind it, and what is not
+  built, and drops the "docker applications" claim that
+  `docs/hypervisor-design.md` §2 scopes out. The `docs/README.md` status table
+  marks the `networkd` migration, the bridge, and MAC pinning as validated (all
+  three were, at the 2026-11-29 cutover). `docs/roadmap.md` marks Milestones 0
+  and 1 done, and its stages are renamed *milestones* everywhere so they no
+  longer collide with the ADR-0001 deployment stages; earlier changelog
+  entries keep the old wording.
+- `firewall` role: the reconnect proof after loading a new ruleset now lives in
+  `tasks/reconnect.yml` behind a gated `include_tasks`. `meta:
+  reset_connection` ignores `when`, so it used to drop the connection on every
+  run and warn.
 
 - Adds stage 4, `ansible/stage-services.yml`, with three roles that were
   applied to the hypervisor on 2026-11-29 but lost before they were committed.

@@ -61,7 +61,7 @@ Follow these at a keyboard. Listed in execution order.
 
 | Document | Scope |
 |---|---|
-| [roadmap.md](roadmap.md) | Sequenced dependency chain from today's MVP to a push-button build. Stage 0 gates everything |
+| [roadmap.md](roadmap.md) | Sequenced dependency chain from today's MVP to a push-button build. Milestone 0 (done) gated everything |
 | [future-work.md](future-work.md) | Understood but unsettled changes, each with problem, approach, and what must be proven |
 | [implementation-notes.md](implementation-notes.md) | Dated lessons learned that do not rise to architectural decisions |
 
@@ -75,12 +75,15 @@ What is implemented in the repository versus what has been proven on real
 hardware. "Validated" means the project's bar: a fresh install converges with
 zero changes on a second run.
 
-**Last full rebuild: 2026-09-29.** Wiped disk → Debian install → cloud-init →
-`site.yml`, following the runbook through every gate from Phase 0 to Phase 2.5.
-First run: no failures. Second run: `changed=0`. After the Phase 2.5 reboot, a
-run against the permanent FQDN with no override: `changed=0`. Root was refused
-over SSH and accepted at the console. The "Yes" rows below were all exercised
-by that rebuild.
+**Last full rebuild: 2026-11-29.** Wiped disk → Debian 13 install over the
+JetKVM console → cloud-init → `scripts/deploy.sh`. Every ADR-0001 stage
+converged on its first run and reported zero changes on its rerun, both via the
+lease-IP override and, after the Phase 2.5 reboot, via the permanent FQDN. Root
+was refused over SSH and accepted at the console. The same day
+`scripts/deploy.sh cutover` moved the host onto `br0.<vlan>` with the same
+lease; after a reboot `stage-reachability.yml` passed and the earlier stages
+reran with zero changes. Stage 4 (services) was applied to that host the same
+day, and its zero-change rerun was confirmed again on 2026-12-06.
 
 | Component | Implemented | Validated on hardware | Notes |
 |---|---|---|---|
@@ -89,16 +92,16 @@ by that rebuild.
 | `baseline` role | Yes | Yes | Timezone, base packages, chrony |
 | `security` role | Yes | Yes | Authoritative `sshd_config` and root-account policy. IPv6 caveat below |
 | `kvm` role | Yes | Yes | libvirt, storage pool, `virsh` without sudo; removes default NAT network |
-| `updates` role | Yes | Yes | Stage 4. Security origin plus the Tailscale repo, daily; no automatic reboot |
+| `updates` role | Yes | Yes | Stage 4. Debian security plus the Tailscale repo, daily; automatic reboot is opt-in per host |
 | `tailscale` role | Yes | Yes | Stage 4. Installs and runs the client; joining the tailnet is a one-time manual login |
 | `firewall` role | Yes | Yes | Stage 4. nftables default-deny inbound; SSH from the inventory allowlist and `tailscale0` |
 | DHCP-DNS registration | Yes | Yes | Runbook Phase 2.5: permanent name resolved via dnsmasq after reboot |
-| `networkd` migration | Yes | **No** | Legacy stack handoff; runs as a `hypervisor-networking` dependency. A suspected ordering defect blocks the next cutover — see future-work.md |
-| `hypervisor-networking` bridge/VLAN | Yes | Staged only | The 2026-09-29 rebuild staged the bridge config and did not cut over. A cutover on the previous install (2026-08-15) survived a reboot |
-| Bridge MAC pinning | Yes | **No** | On this install the pin applies at the cutover, since no bridge exists yet. See future-work.md |
-| Terraform VM lifecycle | No | — | Roadmap Stage 3; not in the repo |
+| `networkd` migration | Yes | Yes | Legacy stack handoff, run on the host as one `systemd-run` job; a `hypervisor-networking` dependency. Validated at the 2026-11-29 cutover |
+| `hypervisor-networking` bridge/VLAN | Yes | Yes | Staged in stage 2, applied in stage 5 (cutover). Survived a reboot on 2026-11-29 |
+| Bridge MAC pinning | Yes | Yes | The lease held across the 2026-11-29 cutover. See future-work.md |
+| Terraform VM lifecycle | No | — | Roadmap Milestone 3; not in the repo |
 | Overlay network client | Yes | Yes | Tailscale, via the `tailscale` role |
-| CI (static validation) | Yes | Yes | Lint and syntax only, no lab access. Roadmap Stage 1 |
+| CI (static validation) | Yes | Yes | Lint and syntax only, no lab access. Roadmap Milestone 1 |
 
 ### Known gaps in host security
 
@@ -112,8 +115,10 @@ roles in stage 4 (`ansible/stage-services.yml`). Remaining gaps:
   server VLAN subinterface is still in place. Flipping it to `yes` (the TODO
   in `roles/security/defaults/main.yml`) needs an IPv6 allowlist decision
   first.
-- **Reboots after kernel updates are manual.** `updates_automatic_reboot` is
-  off by design; check for `/var/run/reboot-required`.
+- **Automatic reboots are opt-in.** `updates_automatic_reboot` defaults to
+  off, since a hypervisor reboot takes every guest down; a host that opts in
+  reboots at `updates_automatic_reboot_time` only when an update needs it.
+  Without it, check for `/var/run/reboot-required`.
 - **Joining Tailscale is manual.** The role installs the client but cannot
   log in without an auth key, which waits on the secrets decision (roadmap
-  Stage 2).
+  Milestone 2).

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-30
-- **Supersedes:** [roadmap.md](../roadmap.md) Stage 0, steps 3–4
+- **Supersedes:** [roadmap.md](../roadmap.md) Milestone 0, steps 3–4
 
 ## Context
 
@@ -14,7 +14,7 @@ The networking cutover breaks that model. Handing the NIC from ifupdown to
 systemd-networkd and enslaving it to the bridge can move the host's address,
 so `hypervisor-networking` ends the play (`meta: end_play`) immediately after
 the cutover. Everything after it in `site.yml` — currently the `kvm` role —
-never runs in the same pass. The roadmap treated this as a defect: Stage 0
+never runs in the same pass. The roadmap treated this as a defect: Milestone 0
 planned to remove `end_play` and flip `hypervisor_networking_apply` to `true`
 so a single run could survive severing its own connection.
 
@@ -55,7 +55,7 @@ Two things changed:
 
 ### 1. Keep a single pass; engineer around `end_play`
 
-The plan in roadmap Stage 0: pin the bridge MAC so the address survives
+The plan in roadmap Milestone 0: pin the bridge MAC so the address survives
 (done), remove `end_play`, verify in-run, and default the apply flag to
 `true`.
 
@@ -80,8 +80,8 @@ replaces it.
 ### 3. Go straight to a CI pipeline
 
 - Good: no interim script.
-- Bad: blocked on roadmap Stage 2 (secrets and inventory), and on the runner
-  decision in Stage 5. Terraform work would wait on both.
+- Bad: blocked on roadmap Milestone 2 (secrets and inventory), and on the runner
+  decision in Milestone 5. Terraform work would wait on both.
 
 ## Decision
 

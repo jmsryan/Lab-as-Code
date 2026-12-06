@@ -1,5 +1,5 @@
 ---
-# yamllint configuration. Used by Stage 1 CI (docs/roadmap.md) and runnable
+# yamllint configuration. Used by Milestone 1 CI (docs/roadmap.md) and runnable
 # locally with `yamllint .` from the repository root.
 #
 # Scope is *.yml / *.yaml only, which is yamllint's default. The cloud-init

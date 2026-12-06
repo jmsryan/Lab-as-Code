@@ -6,7 +6,7 @@ real hardware. Each entry records the problem, the approach, and what still has
 to be proven before it can be called done.
 
 For how this work is sequenced against the project's larger goals, see
-[roadmap.md](roadmap.md). MAC pinning below is Stage 0 of that roadmap — its
+[roadmap.md](roadmap.md). MAC pinning below is Milestone 0 of that roadmap — its
 canonical description lives here, not there.
 
 ---
@@ -57,7 +57,7 @@ second case: bridge staged, not cut over.
 - `ClientIdentifier=mac` was included rather than held back as a contingency.
   networkd defaults to `ClientIdentifier=duid` and derives that DUID from
   `/etc/machine-id`, so a matching MAC on its own would still present a new
-  identifier after a rebuild — precisely the Stage 0 case this is meant to fix.
+  identifier after a rebuild — precisely the Milestone 0 case this is meant to fix.
 
 **Validated 2026-11-29.** On a fresh install the cutover moved the host from
 dhcpcd on the NIC to networkd on `br0.<vlan>` and the DHCP server returned the

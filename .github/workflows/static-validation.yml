@@ -1,7 +1,7 @@
 ---
 name: Static Validation
 
-# Stage 1 of docs/roadmap.md: the validation that needs no lab access. No
+# Milestone 1 of docs/roadmap.md: the validation that needs no lab access. No
 # secrets, no inventory, and no network path to the hypervisor — everything
 # here runs against the repository alone on a GitHub-hosted runner.
 #
