@@ -13,17 +13,20 @@ building automation on top of a foundation that cannot be automated.
 This document describes **design intent and sequencing**, not environment
 values and not dates.
 
+Its milestones are numbered independently of the deployment *stages* in
+[ADR-0001](adr/0001-staged-deployment.md) (`ansible/stage-*.yml`): a milestone
+is a unit of project work, a stage is one playbook in a host run.
+
 ## Release Status
 
-Pre-release v0.2.0 (August 13, 2026). The MVP hypervisor path (bootstrap →
-base convergence → DNS registration) is confirmed on real hardware, most
-recently by a full rebuild from a wiped disk on 2026-09-29. The
-networking cutover to the VLAN-aware bridge met the project's validation bar
-on 2026-11-29: run as the gated ADR-0001 stage on a fresh install, it kept the
-host's address, survived a reboot, and every stage then reran with zero
-changes.
+Pre-release v0.3.0 (2026-12-06). The hypervisor layer is complete: a full
+rebuild from a wiped disk on 2026-11-29 converged every ADR-0001 stage with a
+zero-change rerun, and the networking cutover to the VLAN-aware bridge kept the
+host's address and survived a reboot. Host services (unattended security
+updates, Tailscale, nftables firewall) are stage 4 of the same run.
 
-Everything from Stage 1 onward in this document is unbuilt.
+Milestones 0 and 1 are done (Milestone 1's branch protection aside).
+Everything from Milestone 2 onward is unbuilt.
 
 ---
 
@@ -76,38 +79,40 @@ Candidate crossings: `terraform apply` from a workstation, a one-off
 
 Choosing Tailscale from GitHub-hosted runners instead removes this seam
 entirely, at the cost of an ephemeral cloud node joining the lab network. That
-decision is deferred to Stage 5.
+decision is deferred to Milestone 5.
 
 ---
 
-## Stage Dependency Map
+## Milestone Dependency Map
 
 ```
 Seam A  (manual: installer + cloud-init seed)
    │
    ▼
-Stage 0 ── hypervisor converges unattended ──┬──▶ Stage 3 ──▶ Stage 4
-   │                                          │   Terraform    guests
-   │                                          │
-Stage 1 ── static CI ─────┐                   │
-                          ├──▶ Stage 5 ◀──────┘
-Stage 2 ── secrets ───────┘   apply from CI
-                              (Seam B lands here)
-                                   │
-                                   ▼
-                              Stage 6 — "push go"
+M0 ── hypervisor converges unattended ──┬──▶ M3 ──────▶ M4
+   │   (done)                           │   Terraform   guests
+   │                                    │
+M1 ── static CI (done) ──┐              │
+                         ├──▶ M5 ◀──────┘
+M2 ── secrets ───────────┘   apply from CI
+                             (Seam B lands here)
+                              │
+                              ▼
+                             M6 — "push go"
 ```
 
-Stages 1 and 2 are startable today and depend on nothing else. Stage 0 gates
-everything that touches a real host.
+With Milestones 0 and 1 done, Milestones 2 and 3 are both startable and
+independent of each other.
 
 ---
 
-## Stage 0 — Close the Hypervisor Gaps
+## Milestone 0 — Close the Hypervisor Gaps
 
-**Unlocks:** every other stage. Nothing here is optional.
+**Unlocks:** every other milestone. Nothing here is optional.
 
 **Blocked by:** nothing.
+
+**Status: done 2026-11-29**, via ADR-0001 (see the note after the steps).
 
 The governing constraint: **no automation can drive a play that severs its own
 connection and then stops, requiring a human to resume it.** Today `site.yml`
@@ -145,9 +150,9 @@ Work, in order:
 
 ---
 
-## Stage 1 — CI That Needs No Lab Access
+## Milestone 1 — CI That Needs No Lab Access
 
-**Unlocks:** a safety net for every later stage.
+**Unlocks:** a safety net for every later milestone.
 
 **Blocked by:** nothing. Startable today.
 
@@ -156,23 +161,24 @@ Static validation on GitHub-hosted runners: `ansible-lint`,
 no network path to the lab. Gate pull requests on it.
 
 This is deliberately first among the CI work because it is free — it requires
-none of the decisions the later stages hinge on — and because every subsequent
-stage is safer to iterate on once broken YAML cannot reach `main`.
+none of the decisions the later milestones hinge on — and because every subsequent
+milestone is safer to iterate on once broken YAML cannot reach `main`.
 
 **Status.** `.github/workflows/static-validation.yml` landed 2026-08-24, running
 `yamllint`, `ansible-lint`, and `ansible-playbook --syntax-check` on every push
-to `main` and every pull request. All three pass against the current tree. Two
-things remain before this stage closes: the workflow has not yet executed on
-GitHub, and *gating* needs a branch protection rule on `main` requiring the
-`Lint and syntax` check — a repository setting, not a file that can live here.
+to `main` and every pull request, and runs green on GitHub; it also
+syntax-checks every ADR-0001 stage playbook and the deploy scripts. One thing
+remains before this milestone closes: *gating* needs a branch protection rule
+on `main` requiring the `Lint and syntax` check — a repository setting, not a
+file that can live here.
 
-**Honest limit:** `--check` against a real host is *not* in this stage. Check
+**Honest limit:** `--check` against a real host is *not* in this milestone. Check
 mode needs inventory, credentials, and a route to the lab, all of which arrive
 later. Static validation catches syntax and lint, not behavior.
 
 ---
 
-## Stage 2 — Secrets and Inventory
+## Milestone 2 — Secrets and Inventory
 
 **Unlocks:** any CI that touches a real host.
 
@@ -197,7 +203,7 @@ Candidate approaches, none yet chosen:
 The decision matters less than making it once and documenting it — this is the
 boundary where a mistake leaks operational values permanently.
 
-**This stage requires an explicit boundary decision, not just a tool choice.**
+**This milestone requires an explicit boundary decision, not just a tool choice.**
 [automation-boundaries.md](automation-boundaries.md) currently states that
 public repositories must not contain operational identity values, and that
 those values must live **only** in private inventory. Committing a
@@ -209,11 +215,11 @@ recorded deliberately rather than arrived at by accident. The SOPS and
 
 ---
 
-## Stage 3 — Terraform VM Layer
+## Milestone 3 — Terraform VM Layer
 
 **Unlocks:** the lab actually having contents.
 
-**Blocked by:** Stage 0 (VMs attach to the bridge that Stage 0 makes reliable).
+**Blocked by:** Milestone 0 (VMs attach to the bridge that Milestone 0 makes reliable).
 
 Entirely greenfield. [automation-boundaries.md](automation-boundaries.md)
 already defines the boundary — Terraform owns virtual machine lifecycle and
@@ -225,21 +231,21 @@ reason the hypervisor does: to make them reachable by Ansible, and nothing more.
 
 **Open sub-decision:** `*.tfstate` is gitignored today, which is correct for a
 workstation and unworkable for CI. Shared or remote state is required before
-Stage 5, and the choice of backend is its own decision.
+Milestone 5, and the choice of backend is its own decision.
 
 ---
 
-## Stage 4 — Guest Configuration
+## Milestone 4 — Guest Configuration
 
 **Unlocks:** the workloads the lab exists for.
 
-**Blocked by:** Stage 3.
+**Blocked by:** Milestone 3.
 
 Extend inventory to guests and reuse the existing roles where the boundary
 holds — `identity`, `baseline`, and `security` are written to be host-agnostic
 and should not need forking.
 
-**This stage surfaces a contradiction that must be resolved rather than
+**This milestone surfaces a contradiction that must be resolved rather than
 inherited.** [README.md](../README.md) describes the project as reaching "docker
 applications," while [hypervisor-design.md](hypervisor-design.md) §2 scopes
 application workloads and container orchestration explicitly **out**.
@@ -251,11 +257,11 @@ and the README's claim should be made precise at the same time.
 
 ---
 
-## Stage 5 — Resolve the Runner Fork, Wire Apply into CI
+## Milestone 5 — Resolve the Runner Fork, Wire Apply into CI
 
 **Unlocks:** automation that changes real infrastructure.
 
-**Blocked by:** Stages 0, 2, and whichever of 3–4 is being applied.
+**Blocked by:** Milestones 0, 2, and whichever of 3–4 is being applied.
 
 Deliberately last among the enabling work, so the decision is made when there is
 something worth applying automatically — rather than committing to an
@@ -271,7 +277,7 @@ rather than firing on every push to `main`. See "Blast radius" below.
 
 ---
 
-## Stage 6 — "Push Go"
+## Milestone 6 — "Push Go"
 
 **Unlocks:** the goal.
 
@@ -320,7 +326,7 @@ CI runs things repeatedly and without supervision. Anything that is not
 idempotent will eventually run twice in a way nobody intended.
 
 **Nothing gets automated before it converges cleanly by hand.** This is why
-Stage 0 is a prerequisite rather than a parallel track, and why the project's
+Milestone 0 is a prerequisite rather than a parallel track, and why the project's
 validation bar is a zero-change full run rather than "it worked once."
 
 ---
@@ -331,7 +337,7 @@ Not yet written up as an ADR. Recorded here so the reasoning is not lost.
 
 **Problem.** The only way to test a change today is to deploy it to the
 hypervisor. The workstation is arm64 and the hypervisor is x86_64 (the `kvm`
-role installs `qemu-system-x86`), so no single environment can test all six
+role installs `qemu-system-x86`), so no single environment can test all nine
 roles.
 
 **Direction.** Give each stage ([ADR-0001](adr/0001-staged-deployment.md)) the
@@ -345,12 +351,12 @@ cheapest environment that can prove it:
 
 **Consequences to record.**
 
-- Tier 1 runs on GitHub-hosted runners, so Stage 1 grows from lint and syntax
+- Tier 1 runs on GitHub-hosted runners, so Milestone 1 grows from lint and syntax
   to convergence plus Molecule's idempotence check, still with no lab access.
 - Tier 2 makes the cutover rehearsable; the second NIC keeps a failed
   cutover from taking the test session down with it.
 - `kvm` remains untested before production until there is an x86 target.
-- Once Stage 3 can create VMs, an x86 guest on the hypervisor becomes a real
+- Once Milestone 3 can create VMs, an x86 guest on the hypervisor becomes a real
   staging tier for guest roles and Kubernetes.
 
 **Options to weigh in the ADR:** containers only, VM only, a second physical
@@ -364,11 +370,11 @@ host, tiers.
 
 | Decision | Needed by | Notes |
 |----------|-----------|-------|
-| Secrets mechanism | Stage 2 | vault / SOPS / 1Password service account |
-| Terraform state backend | Stage 3 | local state is unworkable for CI |
-| Self-hosted runner vs. Tailscale | Stage 5 | determines whether Seam B exists |
-| Guest platform scope | Stage 4 | reconciles README against `hypervisor-design.md` §2 |
-| Dev environment tiers (ADR-0002) | Before Stage 3 | see "Planned Decision" above |
+| Secrets mechanism | Milestone 2 | vault / SOPS / 1Password service account |
+| Terraform state backend | Milestone 3 | local state is unworkable for CI |
+| Self-hosted runner vs. Tailscale | Milestone 5 | determines whether Seam B exists |
+| Guest platform scope | Milestone 4 | reconciles README against `hypervisor-design.md` §2 |
+| Dev environment tiers (ADR-0002) | Before Milestone 3 | see "Planned Decision" above |
 | Cutover handoff ordering | Next cutover | **decided and validated 2026-11-29**: handoff runs on-host via `systemd-run`; see future-work.md |
 | DNS after the cutover | Next cutover | **decided and validated 2026-11-29**: systemd-resolved, installed by the cutover; see future-work.md |
 
@@ -376,16 +382,16 @@ host, tiers.
 
 ## Summary
 
-| Stage | Deliverable | Blocked by | Startable today |
-|-------|-------------|------------|-----------------|
-| 0 | Hypervisor converges unattended | — | Yes |
-| 1 | Static CI (lint, syntax) | — | Yes |
-| 2 | Secrets and inventory model | — | Yes |
-| 3 | Terraform VM layer | 0 | No |
-| 4 | Guest configuration | 3 | No |
-| 5 | Apply from CI | 0, 2, 3–4 | No |
-| 6 | Orchestrated "push go" | all | No |
+| Milestone | Deliverable | Blocked by | Status |
+|-----------|-------------|------------|--------|
+| 0 | Hypervisor converges unattended | — | Done 2026-11-29 |
+| 1 | Static CI (lint, syntax) | — | Done; branch protection pending |
+| 2 | Secrets and inventory model | — | Startable |
+| 3 | Terraform VM layer | 0 | Startable |
+| 4 | Guest configuration | 3 | Blocked |
+| 5 | Apply from CI | 0, 2, 3–4 | Blocked |
+| 6 | Orchestrated "push go" | all | Blocked |
 
-The chain is longer than it looks, and Stage 0 is the one that gates everything.
-A hypervisor that cannot converge without an operator finding its new IP address
-cannot be the foundation of anything unattended.
+The chain is longer than it looks, and Milestone 0 was the one that gated
+everything: a hypervisor that cannot converge without an operator finding its
+new IP address cannot be the foundation of anything unattended.

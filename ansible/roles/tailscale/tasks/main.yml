@@ -3,7 +3,7 @@
 #
 # Installs the client and keeps tailscaled running. It does NOT join the
 # tailnet: that needs either an interactive login or an auth key, and an auth
-# key is a secret this repo has no mechanism for yet (roadmap Stage 2). Joining
+# key is a secret this repo has no mechanism for yet (roadmap Milestone 2). Joining
 # is a one-time operator step; the role reports when it is still needed and,
 # once joined, asserts the preferences that keep the host inside its design:
 #
