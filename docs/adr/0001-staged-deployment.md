@@ -185,6 +185,14 @@ The cutover approval is enforced in Ansible as well as in the runner:
 `-e hypervisor_cutover_confirmed=true`, and `stage-network.yml` refuses
 `hypervisor_networking_apply=true`.
 
+### 2026-12-05 — Services stage
+
+A fourth stage, `stage-services.yml`, runs the `updates`, `tailscale`, and
+`firewall` roles — the "joining the host to Tailscale" case Decision Driver 2
+anticipated. It is in `site.yml` and runs before the cutover: none of it needs
+the bridge, and the firewall accepts DHCP replies, so the cutover's new lease
+is not blocked. The cutover and reachability stages become 5 and 6.
+
 ## Revisit When
 
 CI runs the real-host stages and the script has nothing left to do. Delete the

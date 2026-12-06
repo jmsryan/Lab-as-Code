@@ -402,11 +402,11 @@ the console with `journalctl -fu networkd-handoff`.
 scripts/deploy.sh cutover     # from the repo root
 ```
 
-After re-converging stages 1-3, the script asks you to confirm console access,
+After re-converging stages 1-4, the script asks you to confirm console access,
 then runs `stage-cutover.yml` with `-e hypervisor_cutover_confirmed=true`. The
 role restarts `systemd-networkd` and ends the play. The script then runs
 `stage-reachability.yml`, which reconnects over a fresh connection, and
-re-checks stages 1-3 for zero changes. Running `stage-cutover.yml` directly
+re-checks stages 1-4 for zero changes. Running `stage-cutover.yml` directly
 without the confirmation variable fails before touching the host.
 
 ### 3. Reconnect

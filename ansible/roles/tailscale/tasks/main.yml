@@ -1,0 +1,94 @@
+---
+# tailscale role — the overlay management path (docs/hypervisor-design.md §7).
+#
+# Installs the client and keeps tailscaled running. It does NOT join the
+# tailnet: that needs either an interactive login or an auth key, and an auth
+# key is a secret this repo has no mechanism for yet (roadmap Stage 2). Joining
+# is a one-time operator step; the role reports when it is still needed and,
+# once joined, asserts the preferences that keep the host inside its design:
+#
+#   --accept-dns=false     DNS comes from DHCP via systemd-resolved, not
+#                          MagicDNS (CLAUDE.md "Key Design Constraints").
+#   --accept-routes=false  The hypervisor is a Layer-2 participant only; it
+#                          must not pick up subnet routes from the tailnet.
+#                          This is also the client's default on Linux.
+#
+# The firewall role allows SSH on tailscale0, so run this role before it.
+
+- name: Install python3-debian for deb822_repository
+  ansible.builtin.package:
+    name: python3-debian
+    state: present
+
+- name: Add the Tailscale apt repository
+  ansible.builtin.deb822_repository:
+    name: tailscale
+    types: [deb]
+    uris: ["{{ tailscale_repo_url }}"]
+    suites: ["{{ tailscale_repo_suite }}"]
+    components: [main]
+    signed_by: "{{ tailscale_repo_key_url }}"
+    install_python_debian: false
+    state: present
+  register: tailscale_repo
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: "{{ tailscale_repo is changed }}"
+  register: tailscale_pkg
+
+- name: Ensure tailscaled is enabled and running
+  ansible.builtin.systemd:
+    name: tailscaled
+    enabled: true
+    state: started
+
+- name: Verify the tailnet membership and preferences
+  # In check mode on a host without Tailscale yet, there is no CLI to ask.
+  when: not (ansible_check_mode and tailscale_pkg is changed)
+  block:
+    - name: Read the Tailscale backend state
+      ansible.builtin.command: tailscale status --json
+      register: tailscale_status_raw
+      changed_when: false
+      check_mode: false
+      # Exits non-zero while logged out; the JSON is still printed.
+      failed_when: tailscale_status_raw.stdout | length == 0
+
+    - name: Parse the Tailscale backend state
+      ansible.builtin.set_fact:
+        tailscale_backend: "{{ (tailscale_status_raw.stdout | from_json).BackendState }}"
+
+    - name: Report that the host still has to join the tailnet
+      when: tailscale_backend != 'Running'
+      ansible.builtin.debug:
+        msg: >-
+          Tailscale is installed but {{ tailscale_backend }}. Join once, from
+          a shell on the host:
+          sudo tailscale up --accept-dns=false --hostname={{ system_hostname }}
+          and open the login URL it prints. The firewall's SSH rule for
+          tailscale0 is inert until then.
+
+    - name: Read the Tailscale preferences
+      when: tailscale_backend == 'Running'
+      ansible.builtin.command: tailscale debug prefs
+      register: tailscale_prefs_raw
+      changed_when: false
+      check_mode: false
+
+    - name: Assert Tailscale leaves DNS and routing alone
+      when: tailscale_backend == 'Running'
+      vars:
+        tailscale_prefs: "{{ tailscale_prefs_raw.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - not (tailscale_prefs.CorpDNS | bool)
+          - not (tailscale_prefs.RouteAll | bool)
+        fail_msg: >-
+          Tailscale has accept-dns={{ tailscale_prefs.CorpDNS }} and
+          accept-routes={{ tailscale_prefs.RouteAll }}; both must be false.
+          Fix on the host with:
+          sudo tailscale set --accept-dns=false --accept-routes=false
+        quiet: true

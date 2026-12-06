@@ -15,3 +15,6 @@
 
 - name: Virtualization
   ansible.builtin.import_playbook: stage-virtualization.yml
+
+- name: Services
+  ansible.builtin.import_playbook: stage-services.yml

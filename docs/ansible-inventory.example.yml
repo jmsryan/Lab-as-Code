@@ -21,3 +21,9 @@ all:
       net_bridge_name: "br0"
       net_server_vlan: <VLAN_ID>
       net_allowed_vlans: [<VLAN_ID>, <VLAN_ID>, <VLAN_ID>]
+
+      # Required by the firewall role (stage 4): IPv4 networks allowed to
+      # reach SSH. Tailscale peers are allowed by interface, separately. The
+      # role refuses to load a ruleset that excludes the controller running it.
+      firewall_ssh_allowed_cidrs:
+        - "<MGMT_CIDR>"

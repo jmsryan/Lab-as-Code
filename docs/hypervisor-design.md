@@ -148,8 +148,8 @@ This specification is **implementation-agnostic** and intentionally omits enviro
 
 ## 7. Secure Remote Access
 
-> **Status:** **not yet implemented.** No overlay networking client is
-> installed on the host.
+> **Status:** implemented by the `tailscale` role (stage 4). Joining the
+> tailnet is a one-time manual login; see `docs/README.md`.
 
 - Overlay networking client installed on hypervisor
 - Used exclusively for management access
@@ -159,9 +159,10 @@ This specification is **implementation-agnostic** and intentionally omits enviro
 
 ## 8. Host Security Controls
 
-> **Status:** the firewall requirements below are **not yet implemented**. The
-> `security` role currently covers SSH hardening and root account policy only.
-> See `docs/README.md` for current state.
+> **Status:** implemented. The `firewall` role (stage 4) loads an nftables
+> default-deny inbound policy; SSH is allowed from the inventory allowlist and
+> over Tailscale. The `security` role covers SSH hardening and root account
+> policy. See `docs/README.md` for the remaining IPv6 gap.
 
 - Host firewall configured with:
   - default deny inbound policy
@@ -173,8 +174,9 @@ This specification is **implementation-agnostic** and intentionally omits enviro
 
 ## 9. Update & Maintenance Strategy
 
-> **Status:** **not yet implemented.** No automatic update mechanism is
-> configured on the host.
+> **Status:** implemented by the `updates` role (stage 4). "Controlled reboot
+> policy" is read as no automatic reboot: a reboot after a kernel update is an
+> operator decision, because it takes every guest down.
 
 - Automatic installation of security updates only
 - No unattended feature upgrades

@@ -1,5 +1,17 @@
 ## Unreleased
 
+- Adds stage 4, `ansible/stage-services.yml`, with three roles that were
+  applied to the hypervisor on 2026-11-29 but lost before they were committed.
+  Rebuilt from the host's journal and the files they deployed:
+  `updates` (unattended-upgrades, Debian security plus the Tailscale repo),
+  `tailscale` (client install; joining stays a manual login), and `firewall`
+  (nftables default-deny inbound, SSH from `firewall_ssh_allowed_cidrs` and
+  `tailscale0`). One deliberate change from the lost version: automatic
+  reboots after updates are now off by default
+  (`updates_automatic_reboot: false`), since they take every guest down.
+  Cutover and reachability are now stages 5 and 6; `site.yml` and
+  `scripts/deploy.sh` run stages 1-4.
+
 - Cutover fix: the networkd handoff now runs on the host as one transient
   service (`systemd-run`, `roles/networkd/files/networkd-handoff.sh`) instead
   of a sequence of Ansible tasks over the SSH connection it breaks, which

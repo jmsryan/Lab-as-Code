@@ -1,0 +1,11 @@
+---
+# Included only when the ruleset changed. reset_connection ignores `when`,
+# including one inherited from a block, so the condition lives on the
+# include_tasks in main.yml instead.
+
+- name: Drop the existing connection, which conntrack would let through
+  ansible.builtin.meta: reset_connection
+
+- name: Open a new connection through the firewall
+  ansible.builtin.wait_for_connection:
+    timeout: 60

@@ -1,0 +1,5 @@
+// Managed by Ansible (roles/updates). Local edits are overwritten.
+// Read by apt.systemd.daily, which apt-daily.timer and apt-daily-upgrade.timer
+// run: refresh package lists and run unattended-upgrade once a day.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
